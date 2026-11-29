@@ -154,3 +154,21 @@ test("buildPushPreview blocks malformed platform tokens before provider handoff"
   assert.equal(preview.envelope, null);
   assert.match(preview.reason, /hexadecimal/i);
 });
+
+test("iPhone commute alarms are always time-sensitive, never critical or active", () => {
+  const device = {
+    deviceId: "iphone",
+    deviceName: "iPhone",
+    platform: "ios",
+    pushEnabled: true,
+    pushToken: "dQw4w9WgXcQ:APA91bExampleExampleExampleExampleToken1234567890",
+  };
+  const now = new Date("2026-04-23T07:00:00+09:00");
+  for (const notificationSpec of [
+    { ...buildBundle().notificationSpec, criticalBypass: true },
+    { ...buildBundle().notificationSpec, fullScreen: false, criticalBypass: false },
+  ]) {
+    const preview = buildPushPreview(buildBundle({ riskLevel: "GREEN", notificationSpec }), device, now);
+    assert.equal(preview.envelope.platformHints.interruptionLevel, "time-sensitive");
+  }
+});

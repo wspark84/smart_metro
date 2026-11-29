@@ -163,15 +163,14 @@ class LocalAlarmScheduler {
         ),
         audioAttributesUsage: AudioAttributesUsage.alarm,
       ),
-      iOS: DarwinNotificationDetails(
+      iOS: const DarwinNotificationDetails(
         presentAlert: true,
         presentBanner: true,
         presentList: true,
         presentSound: true,
         sound: 'mechanical_alarm.wav',
-        interruptionLevel: critical
-            ? InterruptionLevel.timeSensitive
-            : InterruptionLevel.active,
+        // 출근 알람은 모두 즉시 알림: 집중 모드에서도 표시된다.
+        interruptionLevel: InterruptionLevel.timeSensitive,
       ),
     );
 

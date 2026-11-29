@@ -293,6 +293,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onChanged: (minutes, lateAlert) => _saveAlerts(minutes, lateAlert),
         ),
         const _Header('알람 방식'),
+        // 소리·진동 방식과 알람 소리 선택은 안드로이드에서만 동작한다. 아이폰은
+        // 시스템 알림(즉시 알림)으로만 울리므로 실제 동작을 설명만 한다.
+        if (PlayBilling.isIOS)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+            child: Text(
+              '아이폰에서는 집중 모드에서도 놓치지 않도록 즉시 알림으로 알려 드려요. '
+              '무음 모드에서는 소리 대신 진동과 화면 알림으로 와요.',
+              style: TextStyle(fontSize: 13, color: p.muted),
+            ),
+          )
+        else
         ValueListenableBuilder<AlarmStyle>(
           valueListenable: AlarmStyleStore.instance.style,
           builder: (context, style, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

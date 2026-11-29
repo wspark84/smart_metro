@@ -6,13 +6,9 @@ function buildPlatformHints(bundle, profile) {
   const deliveryPriorityClass = String(bundle?.deliveryPriorityClass || "normal").trim().toLowerCase();
   if (profile.platform === "ios") {
     return {
-      interruptionLevel: notificationSpec.criticalBypass
-        ? "critical"
-        : deliveryPriorityClass === "boosted"
-          ? "time-sensitive"
-        : notificationSpec.fullScreen
-          ? "time-sensitive"
-          : "active",
+      // Commute alarms are all Time Sensitive on iPhone. "critical" needs a
+      // Critical Alerts entitlement Apple has not granted this app.
+      interruptionLevel: "time-sensitive",
       categoryId: "COMMUTE_ALARM",
     };
   }
