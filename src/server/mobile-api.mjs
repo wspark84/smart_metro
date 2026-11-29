@@ -244,6 +244,14 @@ export function buildHomeForecast({ state, automatic, now = new Date() }) {
   if (late) return late;
   // Nothing checked yet today (automatic checks only run near the leave time).
   if (automatic === null) return { status: "not-checked", rows: [], warning: "현재 시간이 조회되지 않습니다.", checkedAt: null };
+  // Checked, but no bus from the chosen stop reaches the destination (or none
+  // could be confirmed in the right direction). Say so; checks repeat every 30 min.
+  if (Array.isArray(automatic?.options) && automatic.options.length === 0) {
+    return { status: "no-route", rows: [], checkedAt: automatic.updatedAt || now.toISOString(),
+      warning: automatic.unverifiedCount
+        ? "이 정류장에서 타는 방향을 확인하지 못했어요. 출발 정류장을 길 건너편까지 다시 확인해 주세요. 30분마다 다시 찾아볼게요."
+        : "이 정류장에서 도착지로 가는 버스 경로를 찾지 못했어요. 출발 정류장이나 도착지를 다시 확인해 주세요. 30분마다 다시 찾아볼게요." };
+  }
   const holidays = [...(state.holidayDates || []), ...(state.officialHolidays || []).map((item) => item?.date).filter(Boolean)];
   const options = Array.isArray(automatic?.options) ? automatic.options : [];
   const plan = buildJourneyOptionsPlan({ now, requiredArrivalTime: setup.requiredArrivalTime, boardingAccessMin: setup.boardingAccessMin,
