@@ -28,6 +28,18 @@ export function isAlarmRefreshWindow(state, now) {
   return now >= addMinutes(start, -10) && now <= addMinutes(end, 1.5);
 }
 
+// 기록용 조회 (대표 결정 2026-11-29): the person's stops are checked at their
+// usual time even when the alarm is off, off for today or a holiday is skipped,
+// so 이노치 예상시간표 keeps learning. Only the repeat days and the arrival-time
+// window are kept; the result never reaches the alarm plan, so nothing rings.
+export function isRecordingWindow(state, now) {
+  if (state?.commute?.routingMode !== 'all-routes' || !isLiveConfigured(state)) return false;
+  if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(String(state.user?.requiredArrivalTime || ''))) return false;
+  const schedule = {...state.schedule, enabled:true, snoozeDate:'', skipHolidays:false};
+  if (!shouldFireToday(schedule, now, [])) return false;
+  return now <= addMinutes(combineDateAndTime(now, state.user.requiredArrivalTime), 1.5);
+}
+
 export async function refreshAlarmArrivals(state, now, loadArrival) {
   if (!isAlarmRefreshWindow(state, now)) return state;
   const age = now.getTime() - Date.parse(state.live.snapshot?.fetchedAt || '');
