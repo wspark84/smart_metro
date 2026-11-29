@@ -97,7 +97,9 @@ export function createAppStoreClient({env=process.env, fetchImpl=globalThis.fetc
       const reason = await response.text().catch(()=> '');
       console.error('[app-store-subscription] App Store Server API', environment, response.status, String(reason).slice(0,300));
       if (response.status === 401) jwtCache = null;
-      throw fail('APPLE_VERIFY_FAILED','앱스토어에서 결제를 확인하지 못했습니다. 잠시 후 구매 복원을 눌러 주세요.');
+      const error = fail('APPLE_VERIFY_FAILED','앱스토어에서 결제를 확인하지 못했습니다. 잠시 후 구매 복원을 눌러 주세요.');
+      if (response.status === 401) error.status401 = true;
+      throw error;
     }
     return response.json();
   }
@@ -106,7 +108,13 @@ export function createAppStoreClient({env=process.env, fetchImpl=globalThis.fetc
     bundleId: config.bundleId,
     async lookup(transactionId) {
       if (!config.configured) throw fail('BILLING_NOT_READY','구독 결제 연결을 준비 중입니다. 아직 결제되지 않습니다.');
-      const found = await get('production', transactionId) || (config.allowSandbox ? await get('sandbox', transactionId) : null);
+      // Apple answers 401 from production until the app has a live App Store
+      // release, so TestFlight and App Review purchases must still reach sandbox.
+      // A genuinely bad key fails there too, so nothing is masked.
+      let found;
+      try { found = await get('production', transactionId); }
+      catch (error) { if (!config.allowSandbox || error.status401 !== true) throw error; found = null; }
+      if (!found && config.allowSandbox) found = await get('sandbox', transactionId);
       if (!found) throw fail('INVALID_TOKEN','앱스토어 결제 정보를 찾지 못했습니다.',400);
       return found;
     },
