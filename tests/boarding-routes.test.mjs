@@ -14,9 +14,18 @@ test('empty TAGO routes resolve exact officially verified regional station and r
 test('TAGO failure can recover through verified regional route lookup',async()=>{
  assert.equal((await lookupBoardingRoutes(binding,{...options,primary:async()=>{throw Error('upstream');}})).routes.length,1);
 });
-test('valid primary routes never invoke fallback',async()=>{
- const result=await lookupBoardingRoutes(binding,{...options,primary:async()=>({routes:[{routeId:'original'}]}),nearby:()=>assert.fail()});
+test('a Gyeonggi stop lists every route from GBIS even when TAGO lists some (2026-11-29: 201 only, 1·7·999 missing)',async()=>{
+ // TAGO (the stop's own city) answers with 201 only, as it did in production.
+ const result=await lookupBoardingRoutes(binding,{...options,primary:async()=>({routes:[{routeId:'T201',routeNumber:'201'}]}),
+   routes:async()=>['1','7','201','999'].map(n=>({routeId:`R${n}`,routeNumber:n}))});
+ assert.equal(result.provider,'gyeonggi');
+ assert.deepEqual(result.routes.map(r=>r.routeNumber),['1','7','201','999']);
+});
+test('when GBIS cannot confirm the stop, TAGO routes are still used; non-Gyeonggi stops never call GBIS',async()=>{
+ const result=await lookupBoardingRoutes(binding,{...options,primary:async()=>({routes:[{routeId:'original'}]}),stations:async()=>[]});
  assert.equal(result.routes[0].routeId,'original');
+ const tagoOnly=await lookupBoardingRoutes({...binding,nodeId:'DJB8001',cityCode:'25'},{...options,primary:async()=>({routes:[{routeId:'daejeon'}]}),nearby:()=>assert.fail()});
+ assert.equal(tagoOnly.routes[0].routeId,'daejeon');
 });
 
 test('TAGO numeric stop number keeps its leading zero for regional lookup',async()=>{

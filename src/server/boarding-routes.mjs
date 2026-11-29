@@ -7,16 +7,29 @@ export async function lookupBoardingRoutes(binding, {
   primary=searchLiveStationRoutes, nearby=searchTagoNearbyStations,
   stations=searchGyeonggiStations, routes=searchGyeonggiStationRoutes, env=process.env,
 }={}) {
-  let original, failure;
-  try { original=await primary(binding); } catch(error) { failure=error; }
-  if(original?.routes?.length) return original;
   const nodeId=String(binding.nodeId || binding.stationId || '');
   const x=Number(binding.posX),y=Number(binding.posY);
-  if(binding.provider!=='tago' || !nodeId.startsWith('GGB') || !env.GYEONGGI_SERVICE_KEY ||
-    !Number.isFinite(x) || !Number.isFinite(y) || x<124 || x>132 || y<33 || y>39) {
-    if(failure) throw failure;
-    return original;
+  const regionalReady=binding.provider==='tago' && nodeId.startsWith('GGB') && Boolean(env.GYEONGGI_SERVICE_KEY) &&
+    Number.isFinite(x) && Number.isFinite(y) && x>=124 && x<=132 && y>=33 && y<=39;
+  // 2026-11-29 매원초등학교(용인 31140): TAGO lists only the routes registered
+  // in the stop's own city (201), so 1·7·999 registered in 수원 never showed.
+  // A Gyeonggi stop is resolved through GBIS first, which lists every route
+  // at the stop; TAGO's own list is used only when that resolution fails.
+  if(regionalReady) {
+    try { return await regionalRoutes(); }
+    catch(regionalError) {
+      let original;
+      try { original=await primary(binding); } catch { throw regionalError; }
+      if(original?.routes?.length) return original;
+      throw regionalError;
+    }
   }
+  let original, failure;
+  try { original=await primary(binding); } catch(error) { failure=error; }
+  if(failure) throw failure;
+  return original;
+
+  async function regionalRoutes() {
   const official=await nearby({serviceKey:env.TAGO_SERVICE_KEY,lat:y,lng:x});
   const matches=official.filter(s=>String(s.nodeId || s.stationId)===nodeId && String(s.cityCode)===String(binding.cityCode));
   if(matches.length!==1) throw new Error('선택한 정류장의 공식 위치를 다시 확인하지 못했습니다. 지도에서 다시 선택해 주세요.');
@@ -39,4 +52,5 @@ export async function lookupBoardingRoutes(binding, {
   const station={...verified[0],provider:'gyeonggi',providerLabel:'경기도 버스',selectionId:`gyeonggi:${verified[0].stationId}`,nodeId:''};
   const found=await routes({serviceKey:env.GYEONGGI_SERVICE_KEY,stationId:station.stationId});
   return {provider:'gyeonggi',routes:found,verifiedStation:station};
+  }
 }
