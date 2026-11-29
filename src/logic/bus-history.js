@@ -25,10 +25,13 @@ export function dayTypeOf(date, holidays = []) {
 
 /** The bus that was next (and close) in `previous` is gone from `current`:
  *  it passed the stop. Returns when, or null. */
+// current.noVehicles: the provider answered that no bus of this route is
+// approaching now; the close bus has gone and the next is beyond the horizon.
 export function detectPassage(previous, current) {
+  if (previous?.passed) return null; // this observed bus was already recorded
   const prevAt = Date.parse(previous?.fetchedAt || ''), curAt = Date.parse(current?.fetchedAt || '');
-  const prevFirst = previous?.arrivalsMin?.[0], curFirst = current?.arrivalsMin?.[0];
-  if (![prevAt, curAt, prevFirst, curFirst].every(Number.isFinite)) return null;
+  const prevFirst = previous?.arrivalsMin?.[0], curFirst = current?.noVehicles ? Infinity : current?.arrivalsMin?.[0];
+  if (![prevAt, curAt, prevFirst].every(Number.isFinite) || !(Number.isFinite(curFirst) || curFirst === Infinity)) return null;
   const gap = (curAt - prevAt) / 60000;
   // Close to the stop when last seen, and seen again soon after.
   if (prevFirst > 4 || gap <= 0 || gap > 8) return null;

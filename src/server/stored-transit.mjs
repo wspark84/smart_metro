@@ -1,6 +1,9 @@
 import {koreanServiceDate} from '../logic/bus-headway.js';
 import {detectPassage,addPassage,mergePassageDays,passageTimetable} from '../logic/bus-history.js';
 import {recordBusPassage,loadBusPassageDays} from './bus-passage-store.mjs';
+import {NO_VEHICLES} from './bus-providers.mjs';
+
+const NO_VEHICLES_MESSAGE='지금 이 정류장으로 오는 버스 정보가 없어요. 배차 간격이 길거나 운행이 끝났을 수 있어요.';
 
 const BUS_PROVIDERS = ['seoul','gyeonggi','tago'];
 const MAX_ENTRIES = 32;
@@ -52,7 +55,7 @@ export async function loadStoredTransit(binding,{cache={},loadArrival,loadHeadwa
   const cooldown=next.arrivalCooldowns.find(item=>item.key===cooldownKey);
   const arrivalTask = Date.parse(cooldown?.retryAt || '')>now.getTime()
     ? Promise.resolve({value:null,error:arrivalFailure({statusCode:429}),retryAt:cooldown.retryAt})
-    : Promise.resolve().then(loadArrival).then(value=>({value}),error=>({value:null,error:arrivalFailure(error),
+    : Promise.resolve().then(loadArrival).then(value=>({value}),error=>error?.code===NO_VEHICLES ? {value:null,noVehicles:true,error:NO_VEHICLES_MESSAGE} : ({value:null,error:arrivalFailure(error),
       diagnostics:{code:String(error?.code || '').slice(0,40),statusCode:Number.isInteger(error?.statusCode) ? error.statusCode : null,
         detail:error?.diagnostics || null},
       retryAt:error?.statusCode===429 || /request failed with 429/.test(String(error?.message))
@@ -71,7 +74,7 @@ export async function loadStoredTransit(binding,{cache={},loadArrival,loadHeadwa
     next.headways = replace(next.headways,stored);
     dirty = true;
   }
-  const {value:result,error:arrivalError,retryAt,diagnostics:arrivalDiagnostics} = await arrivalTask;
+  const {value:result,error:arrivalError,retryAt,diagnostics:arrivalDiagnostics,noVehicles} = await arrivalTask;
   if(retryAt && cooldown?.retryAt!==retryAt) {
     next.arrivalCooldowns=replace(next.arrivalCooldowns,{key:cooldownKey,retryAt});dirty=true;
   }
@@ -98,6 +101,22 @@ export async function loadStoredTransit(binding,{cache={},loadArrival,loadHeadwa
       observation = snapshot;
       next.observations = replace(next.observations,{key:stopKey,snapshot});
       dirty = true;
+    }
+  } else if (noVehicles && observation) {
+    // The close bus is gone and no next one is announced yet (long interval):
+    // it passed. The last observation stays as the planning anchor.
+    const passedAt = detectPassage(observation, {fetchedAt:now.toISOString(),noVehicles:true});
+    if (passedAt) {
+      // Marked so a later "no bus" answer cannot record the same bus again
+      // at a different estimated time; arrivals stay as the planning anchor.
+      observation = {...observation,passed:true};
+      next.observations = replace(next.observations,{key:stopKey,snapshot:observation});
+      dirty = true;
+    }
+    const days = passedAt ? addPassage(next.passages.find(item=>item.key===stopKey)?.days, passedAt, now) : null;
+    if (days) {
+      next.passages = replace(next.passages,{key:stopKey,days});
+      await Promise.resolve().then(()=>recordPassage(binding,passedAt)).catch(()=>false);
     }
   }
   if (dirty) await saveCache(next);

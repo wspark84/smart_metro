@@ -143,3 +143,15 @@ test('voice speed and vibration settings reach the notification spec', () => {
   assert.deepEqual(spec.vibrationPattern,[100,300,100]);
   assert.match(getNotificationSpec({riskLevel:'GREEN',arrivalsMin:[5],stabilityPrecheck:true,stabilityPrecheckLeadMin:10}).stabilityPrecheckText,/10분 일찍/);
 });
+
+test('"no bus approaching" is told apart from a provider failure in every source', async () => {
+  const {NO_VEHICLES} = await import('../src/server/bus-providers.mjs');
+  const code = fn => { try { fn(); return 'ok'; } catch (error) { return error.code || 'ERROR'; } };
+  assert.equal(code(() => normalizeGyeonggiArrival({response:{msgHeader:{resultCode:4}, msgBody:null}}, {routeId:'r'})), NO_VEHICLES);
+  assert.equal(code(() => normalizeGyeonggiArrival({response:{msgHeader:{resultCode:30}, msgBody:null}}, {routeId:'r'})), 'ERROR', 'a key or quota error stays a failure');
+  assert.equal(code(() => normalizeGyeonggiArrival({response:{msgHeader:{resultCode:0}, msgBody:{busArrivalList:[{routeId:'other', predictTime1:3}]}}}, {routeId:'r'})), NO_VEHICLES);
+  assert.equal(code(() => normalizeTagoArrival({response:{body:{items:''}}}, '5')), NO_VEHICLES);
+  assert.equal(code(() => parseSeoulArrivalXml('<ServiceResult><msgHeader><headerCd>4</headerCd></msgHeader></ServiceResult>')), NO_VEHICLES);
+  assert.equal(code(() => parseSeoulArrivalXml('<ServiceResult><msgHeader><headerCd>7</headerCd><headerMsg>key</headerMsg></msgHeader></ServiceResult>')), 'ERROR');
+  assert.equal(code(() => normalizeSeoulArrival({routeNumber:'101', firstMinutes:null, secondMinutes:null, firstMessage:'운행종료'})), NO_VEHICLES);
+});

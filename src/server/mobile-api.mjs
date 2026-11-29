@@ -456,9 +456,19 @@ export async function handleMobileApi(request, response, deps) {
         let automatic = null, forecastError = "";
         if (setup.complete) {
           try {
-            automatic = await docs.loadOptions(transitQueryForState(current), { requiredArrivalTime: setup.requiredArrivalTime, boardingAccessMin: setup.boardingAccessMin },
+            const holidays = [...(current.holidayDates || []), ...(current.officialHolidays || []).filter((item) => item?.isHoliday).map((item) => item.date)];
+            const planning = { requiredArrivalTime: setup.requiredArrivalTime, boardingAccessMin: setup.boardingAccessMin, holidays };
+            automatic = await docs.loadOptions(transitQueryForState(current), planning,
               { cachedOnly: mode === "cached", force: mode === "force", manual: mode === "manual" });
             if (mode !== "cached" && automatic) await docs.saveOptions(automatic);
+            // No route was found and its 30-minute retry is due. Without the alarm
+            // on, the background job never refreshes this, and the app hides its
+            // refresh button while a retry is scheduled: look again here.
+            else if (mode === "cached" && Array.isArray(automatic?.options) && !automatic.options.length &&
+                Date.parse(automatic.nextRefreshAt || "") <= now.getTime()) {
+              const retried = await docs.loadOptions(transitQueryForState(current), planning, {});
+              if (retried) { automatic = retried; await docs.saveOptions(retried); }
+            }
           }
           catch (error) { forecastError = error?.routeFailureCode ? "경로·도착정보를 가져오지 못했습니다. 잠시 후 다시 시도해 주세요." : "도착정보 확인이 지연되고 있습니다."; }
         }

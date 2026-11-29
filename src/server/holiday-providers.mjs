@@ -114,7 +114,8 @@ export function holidayServiceKey(env = process.env) {
 
 export async function refreshHolidayCalendar(previous = {}, {now = new Date(), loader = loadOfficialHolidayYear} = {}) {
   const year = Number(new Intl.DateTimeFormat('en', {timeZone:'Asia/Seoul',year:'numeric'}).format(now));
-  const years = [String(year), String(year + 1)];
+  // Last year too: the 70-day bus history crosses New Year (2026-12-25 in January).
+  const years = [String(year - 1), String(year), String(year + 1)];
   if (!holidayRefreshDue(previous.checkedAt, previous.error, now) &&
       years.every(value => previous.years?.includes(value))) return previous;
   try {

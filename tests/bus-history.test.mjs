@@ -158,3 +158,29 @@ test('the stop cache classifies its timetable with the official holidays it is g
   assert.deepEqual(result.value.passageTimetable.weekday.map(row => row.typical), [430]);
   assert.equal(result.value.passageTimetable.holiday.length, 1);
 });
+
+// 2026-11-29: on an 85-minute Sunday route the stop answered "no bus
+// approaching" right after the bus passed; that was handled as a failure, the
+// screen said "도착정보를 정상적으로 받지 못했습니다" and nothing was recorded.
+test('a close bus followed by "no bus approaching" is recorded as passed, once, without losing the planning anchor', async () => {
+  const {NO_VEHICLES} = await import('../src/server/bus-providers.mjs');
+  const binding = {provider:'gyeonggi', stationId:'203000426', routeId:'241201006', routeNumber:'7', order:'7'};
+  let cache = {};
+  const recorded = [];
+  const check = (at, arrival) => loadStoredTransit(binding, {cache, now:new Date(at), saveCache:async next => { cache = next; },
+    recordPassage:async (b, when) => { recorded.push(when.toISOString()); return true; },
+    loadPassages:async () => ({}), loadHeadway:async () => ({status:'ready', weekday:{min:85, max:85}}), loadArrival:arrival});
+  const none = async () => { throw Object.assign(new Error('no rows'), {code:NO_VEHICLES}); };
+  await check('2026-11-29T09:22:00Z', async () => ({value:{arrivalsMin:[2], lineNumber:'7'}, fetchedAt:'2026-11-29T09:22:00.000Z', cacheStatus:'live'}));
+  const gone = await check('2026-11-29T09:25:00Z', none);
+  await check('2026-11-29T09:26:00Z', none);
+  assert.deepEqual(recorded, ['2026-11-29T09:24:00.000Z'], 'passed at its announced time, recorded once');
+  // Codex review: 4 min away at 08:00, "no bus" at 08:00:30 and again at 08:04 is still one bus.
+  cache = {}; recorded.length = 0;
+  await check('2026-11-30T23:00:00Z', async () => ({value:{arrivalsMin:[4], lineNumber:'7'}, fetchedAt:'2026-11-30T23:00:00.000Z', cacheStatus:'live'}));
+  await check('2026-11-30T23:00:30Z', none);
+  await check('2026-11-30T23:04:00Z', none);
+  assert.equal(recorded.length, 1);
+  assert.match(gone.value.arrivalMessage, /오는 버스 정보가 없어요/);
+  assert.equal(gone.value.lastObservation.arrivalsMin[0], 2, 'the last real observation stays the anchor');
+});
