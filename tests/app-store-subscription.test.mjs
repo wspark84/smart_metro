@@ -60,6 +60,20 @@ test('App Store client signs an ES256 token and falls back to sandbox', async ()
   await assert.rejects(noSandbox.lookup('2000000000000009'), {code:'INVALID_TOKEN'});
 });
 
+test('before the app is live, a production 401 still lets TestFlight purchases reach sandbox', async () => {
+  const {privateKey} = generateKeyPairSync('ec', {namedCurve:'prime256v1'});
+  const env = {APPSTORE_ISSUER_ID:'issuer', APPSTORE_KEY_ID:'KEY123', APPSTORE_PRIVATE_KEY:privateKey.export({type:'pkcs8', format:'pem'})};
+  const errors = console.error; console.error = () => {};
+  try {
+    const unreleased = createAppStoreClient({env, fetchImpl: async url => url.includes('sandbox') ? new Response(JSON.stringify(lookup()), {status:200}) : new Response('', {status:401})});
+    assert.equal((await unreleased.lookup('2000000000000009')).environment, 'Sandbox');
+    const badKey = createAppStoreClient({env, fetchImpl: async () => new Response('', {status:401})});
+    await assert.rejects(badKey.lookup('2000000000000009'), {code:'APPLE_VERIFY_FAILED'});
+    const noSandbox = createAppStoreClient({env:{...env, APPSTORE_ALLOW_SANDBOX:'false'}, fetchImpl: async () => new Response('', {status:401})});
+    await assert.rejects(noSandbox.lookup('2000000000000009'), {code:'APPLE_VERIFY_FAILED'});
+  } finally { console.error = errors; }
+});
+
 test('verifyApple stores one row per original transaction and status rechecks it with Apple', async () => {
   const rows = new Map();
   const repository = {async list(userId){return [...rows.values()].filter(row => row.user_id === userId);},
