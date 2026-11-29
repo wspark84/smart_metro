@@ -12,6 +12,11 @@ import {nextTransitRefreshAt,nextServiceDayStart} from '../logic/transit-refresh
 
 const name=v=>String(v || '').replace(/[\s.,·]/g,'');
 const same=(a,b)=>Boolean(name(a)) && name(a)===name(b);
+// Kakao may name the first stop a little differently from the official stop
+// ("자연앤자이아파트" vs "자연앤자이아파트.중흥S클래스"). A loose name match only
+// makes a path a candidate: the official route sequence (verifyBoardingDirection)
+// still has to confirm this stop and its next stop before it is used.
+const nameNear=(a,b)=>{const x=name(a),y=name(b);return Boolean(x && y) && (x===y || (Math.min(x.length,y.length)>=3 && (x.includes(y) || y.includes(x))));};
 const stationSame=(a,b)=>same(String(a || '').replace(/\([^)]*\)/g,'').replace(/역$/,''),String(b || '').replace(/\([^)]*\)/g,'').replace(/역$/,''));
 const list=v=>Array.isArray(v) ? v : v ? [v] : [];
 
@@ -77,7 +82,7 @@ export async function discoverJourneyOptions(query,{lookup=lookupBoardingRoutes,
   ]);
   const station=stops.verifiedStation || query;
   const options=[],verifiedPaths=new Set(),verification=new Map();
-  const candidates=paths.routes.filter(path=>(query.provider==='subway' ? stationSame(path.boardingStation,query.stationName) : same(path.boardingStation,query.stationName)) &&
+  const candidates=paths.routes.filter(path=>(query.provider==='subway' ? stationSame(path.boardingStation,query.stationName) : nameNear(path.boardingStation,query.stationName)) &&
     path.vehicleType===(query.provider==='subway' ? 'SUBWAY' : 'BUS'));
   for(const route of stops.routes || []) {
     const binding={...query,...station,...route,provider:stops.provider || query.provider,
@@ -96,7 +101,13 @@ export async function discoverJourneyOptions(query,{lookup=lookupBoardingRoutes,
       } catch { /* Unverified candidate stays excluded and is reported below. */ }
     }
   }
+  // No usable route: keep where the provider's paths actually board (names only),
+  // so the reason can be read from the saved result instead of guessed.
+  const boardingSeen=options.length ? undefined : [...new Map(paths.routes.map(path=>[`${path.vehicleType}|${path.boardingStation}`,
+    {boardingStation:String(path.boardingStation || '').slice(0,60),vehicleType:path.vehicleType,
+      vehicles:(path.firstVehicles || []).map(v=>String(v.name || '').slice(0,20)).slice(0,5)}])).values()].slice(0,5);
   return {queryKey:transitQueryKey(query),fetchedAt:new Date().toISOString(),options,unverifiedCount:candidates.filter(path=>!verifiedPaths.has(path.id)).length,
+    ...(boardingSeen ? {boardingSeen} : {}),
     warning:'조회 제공처가 반환하고 탑승 위치·방향을 확인한 경로를 비교합니다. 환승 대기 및 운행 지연은 예상과 다를 수 있습니다.'};
 }
 
@@ -176,6 +187,9 @@ export async function refreshJourneyOptions(query,{loadArrival,discover=discover
     const expected=Number.isFinite(minutes) && Number.isFinite(goal?.getTime?.()) ? goal.getTime()-(minutes+Number(planning.boardingAccessMin || 0)+10)*60_000 : NaN;
     if(Number.isFinite(expected) && expected-120*60_000>now.getTime()) waitUntil=new Date(expected-120*60_000).toISOString();
   }
+  // No route from this stop at all: look again in 30 minutes instead of
+  // stopping, so the screen explains it rather than asking for a manual check.
+  if(planning && !departureAt && !waitUntil && !metadata.options.length) waitUntil=new Date(now.getTime()+30*60_000).toISOString();
   // Waiting for live arrivals (bus at the turnaround): check again every
   // minute until one shows up, then the usual time-left schedule applies.
   if(awaitingLive && !waitUntil) waitUntil=new Date(now.getTime()+60_000).toISOString();

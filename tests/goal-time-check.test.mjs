@@ -36,3 +36,18 @@ test("the home forecast reports it before anything else", () => {
   const forecast = buildHomeForecast({ state, automatic: null, now: new Date("2026-11-08T06:28:00Z") });
   assert.equal(forecast.status, "goal-passed");
 });
+
+test("checked but no route from the stop explains it instead of 'not looked up'", () => {
+  const state = { user: { requiredArrivalTime: "23:55", workLocation: { lat: 37.39, lng: 127.11 }, workAddress: "판교" },
+    commute: { boardingAccessMin: 5, stopLocation: { lat: 37.28, lng: 127.05 } },
+    live: { provider: "gyeonggi", stationId: "203000092", stationName: "자연앤자이아파트.중흥S클래스", nodeId: "" } };
+  const now = new Date("2026-11-29T06:47:33Z");
+  const none = buildHomeForecast({ state, automatic: { options: [], unverifiedCount: 0, updatedAt: now.toISOString() }, now });
+  assert.equal(none.status, "no-route");
+  assert.match(none.warning, /버스 경로를 찾지 못했어요/);
+  assert.doesNotMatch(none.warning, /조회되지 않습니다/);
+  const wrongWay = buildHomeForecast({ state, automatic: { options: [], unverifiedCount: 2 }, now });
+  assert.match(wrongWay.warning, /방향을 확인하지 못했어요/);
+  // Not checked at all today is still the old case.
+  assert.equal(buildHomeForecast({ state, automatic: null, now }).status, "not-checked");
+});
