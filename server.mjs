@@ -44,7 +44,7 @@ import { readBusAccuracyState, writeBusAccuracyState } from "./src/server/bus-ac
 import { createDispatchExecutionState, reconcileDispatchExecutions } from "./src/server/dispatch-execution-engine.mjs";
 import { readDispatchExecutionState, writeDispatchExecutionState } from "./src/server/dispatch-execution-store.mjs";
 import { buildAlarmPlan } from "./src/server/alarm-plan.mjs";
-import { refreshAlarmArrivals, isAlarmRefreshWindow } from "./src/server/alarm-arrival-refresh.mjs";
+import { refreshAlarmArrivals, isAlarmRefreshWindow, isRecordingWindow } from "./src/server/alarm-arrival-refresh.mjs";
 import { fetchLiveArrival, fetchTagoCities, getBusApiConfig, searchLiveStationRoutes, searchLiveStations } from "./src/server/bus-providers.mjs";
 import { fetchBusHeadway } from "./src/server/bus-headway.mjs";
 import { loadStoredTransit } from "./src/server/stored-transit.mjs";
@@ -59,7 +59,7 @@ import {
 } from "./src/server/device-token.mjs";
 import { readDomainSnapshot, writeDomainSnapshot } from "./src/server/domain-store.mjs";
 import { readFcmAuthStatus } from "./src/server/fcm-auth.mjs";
-import { loadOfficialHolidayYear, refreshHolidayCalendar, getHolidayApiConfig } from "./src/server/holiday-providers.mjs";
+import { loadOfficialHolidayYear, refreshHolidayCalendar, getHolidayApiConfig, officialHolidayDates } from "./src/server/holiday-providers.mjs";
 import { buildMobileHealthPayload } from "./src/server/mobile-health.mjs";
 import { createAsyncMutex } from "./src/server/async-mutex.mjs";
 import {runCatalogJob} from './src/server/transit-catalog.mjs';
@@ -248,6 +248,7 @@ function mobileApiDeps() {
           // Sequential per route, so each call sees the previous one's cache.
           loadArrival: (binding) => loadStoredTransit(binding, {
             now: new Date(), cache: transitCache || runtime?.transitCache,
+            holidays: officialHolidayDates(runtime?.holidayCalendar),
             loadArrival: () => loadWithCache({ key: ["live-arrivals", binding], ttlMs: LIVE_ARRIVAL_CACHE_TTL_MS,
               allowStaleOnError: false, loader: () => fetchLiveArrival(binding) }),
             loadHeadway: () => fetchBusHeadway(binding, { now: new Date() }),
@@ -408,7 +409,7 @@ let pushGatewayState = createPushGatewayState();
 async function loadSavedTransit(binding, now = new Date()) {
   const files = getActiveFiles();
   return loadStoredTransit(binding, {
-    now, cache:alarmRuntimeState.transitCache,
+    now, cache:alarmRuntimeState.transitCache, holidays:officialHolidayDates(alarmRuntimeState.holidayCalendar),
     loadArrival:() => loadWithCache({key:['live-arrivals',binding],ttlMs:LIVE_ARRIVAL_CACHE_TTL_MS,
       allowStaleOnError:false,loader:() => fetchLiveArrival(binding)}),
     loadHeadway:() => fetchBusHeadway(binding,{now}),
@@ -1059,9 +1060,20 @@ async function tickAlarmRuntime(now = new Date()) {
       alarmRuntimeState={...alarmRuntimeState,automaticOptions};
       state={...state,commute:{...state.commute,automaticOptions}};
     } catch {state={...state,commute:{...state.commute,automaticOptions:null}};}
-  } else if(state.commute?.routingMode==='all-routes' && alarmRuntimeState.automaticOptions?.watchBinding) {
+  } else if(state.commute?.routingMode==='all-routes' && alarmRuntimeState.automaticOptions?.watchBinding &&
+      Date.parse(alarmRuntimeState.automaticOptions.watchUntil || '')>now.getTime()) {
     // Alarms off today (출발했어요 / 알림 끄기): keep recording the told bus.
     alarmRuntimeState={...alarmRuntimeState,automaticOptions:await watchWhileOff(alarmRuntimeState.automaticOptions,{loadArrival:loadSavedTransit,now})};
+  } else if(isRecordingWindow(state,now)) {
+    // 기록용 조회 (대표 결정 2026-11-29): alarm off, off today or a skipped holiday.
+    // The usual stops are checked on the same schedule as a live morning, kept
+    // apart from automaticOptions so the alarm plan never sees it: nothing rings.
+    try {
+      const recordingOptions=await refreshJourneyOptions(transitQueryForState(state),{
+        loadArrival:loadSavedTransit,previous:alarmRuntimeState.recordingOptions,now,
+        planning:{requiredArrivalTime:state.user.requiredArrivalTime,boardingAccessMin:state.commute.boardingAccessMin}});
+      alarmRuntimeState={...alarmRuntimeState,recordingOptions};
+    } catch { /* Recording is best effort; it never affects alarms. */ }
   }
   if (state.commute?.routingMode!=='all-routes' && isAlarmRefreshWindow(state, now)) state = await refreshTransitJourney(state, now, async (query) => {
     const cached = await loadWithCache({ key: ['transit-route', query], ttlMs: 5 * 60_000,
@@ -3493,7 +3505,7 @@ const server = createServer((request, response) => {
           previous:runtime?.automaticOptions,
           planning:{requiredArrivalTime:saved.user.requiredArrivalTime,boardingAccessMin:saved.commute.boardingAccessMin},
           loadArrival:binding=>loadStoredTransit(binding,{
-            now:new Date(),cache:runtime?.transitCache,
+            now:new Date(),cache:runtime?.transitCache,holidays:officialHolidayDates(runtime?.holidayCalendar),
             loadArrival:()=>loadWithCache({key:['live-arrivals',binding],ttlMs:LIVE_ARRIVAL_CACHE_TTL_MS,
               allowStaleOnError:false,loader:()=>fetchLiveArrival(binding)}),
             loadHeadway:()=>fetchBusHeadway(binding,{now:new Date()}),

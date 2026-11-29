@@ -62,10 +62,15 @@ export function historyTimetable(days = {}, {type, today, holidays = []} = {}) {
     for (const value of values) if (Number.isFinite(value)) points.push({date, value});
   }
   points.sort((a, b) => a.value - b.value);
+  // One trip passes once a day: a second passage on a date already in the
+  // cluster is the next bus, so it starts a new trip. Without this, routes
+  // that run every few minutes chain into one long cluster and are dropped.
   const clusters = [];
   for (const point of points) {
     const last = clusters.at(-1);
-    if (last && point.value - last.at(-1).value <= CLUSTER_GAP_MIN) last.push(point); else clusters.push([point]);
+    const sameTrip = last && point.value - last.at(-1).value <= CLUSTER_GAP_MIN &&
+      !last.some((other) => other.date === point.date);
+    if (sameTrip) last.push(point); else clusters.push([point]);
   }
   return clusters.map((cluster) => {
     const values = cluster.map((p) => p.value);

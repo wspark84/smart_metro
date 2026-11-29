@@ -29,8 +29,10 @@ function arrivalFailure(error) {
 // Cache belongs to the authenticated account's existing alarm-runtime document.
 // It is durable across requests/deploys and never accepts a client-supplied anchor.
 // recordPassage/loadPassages: the shared DB records (이노치 예상시간표), best effort.
+// holidays: official public-holiday dates (YYYY-MM-DD), so passages seen on a
+// weekday holiday build the holiday timetable, not the weekday one.
 export async function loadStoredTransit(binding,{cache={},loadArrival,loadHeadway,saveCache,now=new Date(),
-  recordPassage=recordBusPassage,loadPassages=loadBusPassageDays}) {
+  recordPassage=recordBusPassage,loadPassages=loadBusPassageDays,holidays=[]}) {
   if (!BUS_PROVIDERS.includes(binding.provider) || !binding.routeId) return loadArrival();
   const next = {
     headways:Array.isArray(cache.headways) ? structuredClone(cache.headways).slice(-MAX_ENTRIES) : [],
@@ -114,7 +116,7 @@ export async function loadStoredTransit(binding,{cache={},loadArrival,loadHeadwa
     arrivalDiagnostics:real ? null : arrivalDiagnostics || null,
     retryAt:retryAt || null,
     lastObservation:observation,
-    passageTimetable:passageTimetable(passageDays,now),
+    passageTimetable:passageTimetable(passageDays,now,holidays),
     messages:real ? payload.messages || [] : ['실시간 정보 없음 · 저장한 도착시각과 배차간격으로 예상합니다.']};
   return {...(real ? result : {}),value,cacheStatus:real ? result.cacheStatus : 'unavailable',
     fetchedAt:real ? fetchedAt : now.toISOString(),servedAt:now.toISOString(),stale:!real,

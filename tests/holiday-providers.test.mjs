@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { fetchOfficialHolidays, normalizeHolidayItems, parseHolidayXml, refreshHolidayCalendar, holidayServiceKey } from "../src/server/holiday-providers.mjs";
+import { fetchOfficialHolidays, normalizeHolidayItems, parseHolidayXml, refreshHolidayCalendar, holidayServiceKey, officialHolidayDates } from "../src/server/holiday-providers.mjs";
 import {holidayRefreshDue,koreanCalendarMonth} from '../src/logic/holiday-calendar.js';
 
 test('holiday key prefers dedicated key and supports the shared public data key',()=>{
@@ -169,4 +169,10 @@ test("fetchOfficialHolidays validates parameters and returns normalized official
       sequence: "1",
     },
   ]);
+});
+
+test("officialHolidayDates lists only valid dates from a stored calendar", () => {
+  assert.deepEqual(officialHolidayDates({holidays:[{date:"2026-09-24",name:"추석"},{date:""},{name:"x"},{date:"2026-9-25"}]}), ["2026-09-24"]);
+  assert.deepEqual(officialHolidayDates(null), []);
+  assert.deepEqual(officialHolidayDates({holidays:"bad"}), []);
 });

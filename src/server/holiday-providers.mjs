@@ -158,3 +158,10 @@ export async function fetchOfficialHolidays({ serviceKey, year, month = "", fetc
   const xml = await response.text();
   return normalizeHolidayItems(parseHolidayXml(xml));
 }
+
+/** Official public-holiday dates (YYYY-MM-DD) from a stored calendar. */
+export function officialHolidayDates(calendar) {
+  return (Array.isArray(calendar?.holidays) ? calendar.holidays : [])
+    .map(item => String(item?.date || ''))
+    .filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date));
+}

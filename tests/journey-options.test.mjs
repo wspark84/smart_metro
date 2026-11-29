@@ -5,7 +5,7 @@ import {buildAlarmPlan} from '../src/server/alarm-plan.mjs';
 import {DEFAULT_STATE} from '../src/state.js';
 import {transitQueryKey,transitQueryForState} from '../src/logic/transit-journey.js';
 import {reconcileAlarmRuntime} from '../src/server/alarm-runtime.mjs';
-import {isAlarmRefreshWindow} from '../src/server/alarm-arrival-refresh.mjs';
+import {isAlarmRefreshWindow,isRecordingWindow} from '../src/server/alarm-arrival-refresh.mjs';
 const now=new Date('2026-09-27T08:00:00+09:00');
 const option=(id,duration,arrivals)=>({id,verified:true,fetchedAt:now.toISOString(),onboardDurationSec:duration*60,binding:{provider:'gyeonggi',routeNumber:id},snapshot:{fetchedAt:now.toISOString(),arrivalsMin:arrivals}});
 test('daily verified duration remains usable today but not on the next Korean date',()=>{
@@ -73,4 +73,24 @@ test('automatic alarm worker needs no saved route and route switching does not d
  assert.equal(next.plan.route.number,'B');assert.equal(next.dueEvents.length,0);
  state.schedule.snoozeDate='2026-09-27';
  assert.equal(isAlarmRefreshWindow(state,now),false);
+});
+
+test('기록용 조회: stops are still checked on repeat days when the alarm is off, off today or a holiday is skipped', ()=>{
+ const state=structuredClone(DEFAULT_STATE);
+ Object.assign(state.live,{provider:'gyeonggi',stationName:'출발',stationId:'S',routeId:'',routeNumber:''});
+ Object.assign(state.commute,{routingMode:'all-routes',boardingAccessMin:5});
+ Object.assign(state.schedule,{repeatPreset:'CUSTOM',daysOfWeek:[0,1,2,3,4,5,6],skipHolidays:true});
+ state.user.requiredArrivalTime='09:00';
+ for(const off of [{enabled:false},{snoozeDate:'2026-09-27'}]) {
+  const s=structuredClone(state);Object.assign(s.schedule,off);
+  assert.equal(isAlarmRefreshWindow(s,now),false,'no alarm');
+  assert.equal(isRecordingWindow(s,now),true,'still recorded');
+ }
+ // Not a repeat day, after the arrival time, or no time set: nothing is checked.
+ const notToday=structuredClone(state);notToday.schedule.daysOfWeek=[];
+ assert.equal(isRecordingWindow(notToday,now),false);
+ const late=structuredClone(state);late.user.requiredArrivalTime='00:01';
+ assert.equal(isRecordingWindow(late,now),false);
+ const single=structuredClone(state);single.commute.routingMode='single-route';
+ assert.equal(isRecordingWindow(single,now),false);
 });
