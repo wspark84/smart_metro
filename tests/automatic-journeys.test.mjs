@@ -64,3 +64,13 @@ test('no usable route keeps where the provider boards, and is looked up again in
  assert.equal(refreshed.autoRefresh,'scheduled');
  assert.equal(refreshed.nextRefreshAt,'2026-11-29T07:17:33.000Z');
 });
+test('a route found at the twin stop of the neighbouring city is bound to that city and stop for arrivals',async()=>{
+ const border={provider:'tago',cityCode:'36010',nodeId:'MPB100',stationId:'MPB100',stationName:'2호광장',stopLocation:{lat:34.8,lng:126.4},workLocation:{lat:34.9,lng:126.5}};
+ const checked=[];
+ const result=await discoverJourneyOptions(border,{
+  lookup:async()=>({provider:'tago',routes:[{routeId:'Y200',routeNumber:'200',cityCode:'36480',nodeId:'TSB200',stationId:'TSB200'}]}),
+  journeys:async()=>({routes:[{...path('p','200'),boardingStation:'2호광장'}]}),
+  verify:async b=>{checked.push([b.cityCode,b.nodeId,b.routeId]);return true;}});
+ assert.deepEqual(checked,[['36480','TSB200','Y200']]);
+ assert.deepEqual([result.options[0].binding.cityCode,result.options[0].binding.nodeId],['36480','TSB200']);
+});

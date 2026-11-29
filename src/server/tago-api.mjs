@@ -318,12 +318,9 @@ export async function searchTagoNearbyStations({ serviceKey, lat, lng, fetchImpl
     // The nearby API can cross city boundaries. Preserve each returned official
     // citycode instead of copying the city selected for a separate name search.
     const stations = rows.map(row => normalizeTagoStation(row, row.citycode));
-    const citiesByNode = new Map();
-    for (const station of stations) {
-      const city = citiesByNode.get(station.nodeId);
-      if (city && city !== station.cityCode) throw new Error("정류장 고유번호의 도시 정보가 일치하지 않습니다. 잠시 후 다시 조회해 주세요.");
-      citiesByNode.set(station.nodeId, station.cityCode);
-    }
+    // A border stop can be registered under two cities with the same stop
+    // number (2026-11-29: 64 such stops between 목포·무안 alone). Each city's
+    // row is kept: it is a separate, valid TAGO identity, not a data error.
     return [...new Map(stations.map(station => [`${station.cityCode}:${station.nodeId}`, station])).values()];
   } });
 }
