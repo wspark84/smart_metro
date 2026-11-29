@@ -121,3 +121,40 @@ test('a normal check remembers which stop to watch and until when', async () => 
   // Bus in 12 minutes, watched until 8 minutes after it.
   assert.equal(result.watchUntil, '2026-11-08T10:20:00.000Z');
 });
+
+test('a route every 8 minutes still gets a timetable: one day gives each trip at most one passage', () => {
+  // Weekdays 2026-11-02..06 and 09..13, buses 07:00-08:00 every 8 minutes, each day a little early or late.
+  const days = {};
+  for (const date of ['2026-11-02','2026-11-03','2026-11-04','2026-11-05','2026-11-06','2026-11-09','2026-11-10','2026-11-11','2026-11-12','2026-11-13']) {
+    const shift = (Number(date.slice(-2)) % 5) - 2; // -2..+2 minutes
+    days[date] = [];
+    for (let minute = 420; minute <= 480; minute += 8) days[date].push(minute + shift);
+  }
+  const rows = historyTimetable(days, {type:'weekday', today:'2026-11-16'});
+  assert.equal(rows.length, 8, 'one row per scheduled trip');
+  assert.deepEqual(rows.map(row => row.typical), [420, 428, 436, 444, 452, 460, 468, 476]);
+  for (const row of rows) {
+    assert.equal(row.days, 10);
+    assert.ok(row.latest - row.earliest <= 4, 'a trip only spans its own day-to-day spread');
+  }
+});
+
+test('passages on a weekday public holiday build the holiday timetable, not the weekday one', () => {
+  // 2026-09-24 (Thursday) is 추석: a holiday-only 07:50 bus must not appear on weekdays.
+  const days = {'2026-09-22':[430], '2026-09-23':[431], '2026-09-24':[470], '2026-09-27':[471]};
+  const table = passageTimetable(days, kst('2026-10-01', '06:00'), ['2026-09-24']);
+  assert.deepEqual(table.weekday.map(row => row.typical), [430]);
+  assert.deepEqual(table.holiday.map(row => [row.earliest, row.latest, row.days]), [[470, 471, 2]]);
+});
+
+test('the stop cache classifies its timetable with the official holidays it is given', async () => {
+  const binding = {provider:'gyeonggi', stationId:'203000426', routeId:'241201001', routeNumber:'1', order:'37'};
+  const result = await loadStoredTransit(binding, {cache:{}, now:kst('2026-10-01', '06:00'), saveCache:async () => {},
+    holidays:['2026-09-24'],
+    recordPassage:async () => true,
+    loadPassages:async () => ({'2026-09-22':[430], '2026-09-23':[431], '2026-09-24':[470], '2026-09-27':[471]}),
+    loadHeadway:async () => ({status:'ready', weekday:{min:10, max:20}}),
+    loadArrival:async () => { throw Object.assign(new Error('offline'), {statusCode:503}); }});
+  assert.deepEqual(result.value.passageTimetable.weekday.map(row => row.typical), [430]);
+  assert.equal(result.value.passageTimetable.holiday.length, 1);
+});

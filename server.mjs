@@ -59,7 +59,7 @@ import {
 } from "./src/server/device-token.mjs";
 import { readDomainSnapshot, writeDomainSnapshot } from "./src/server/domain-store.mjs";
 import { readFcmAuthStatus } from "./src/server/fcm-auth.mjs";
-import { loadOfficialHolidayYear, refreshHolidayCalendar, getHolidayApiConfig } from "./src/server/holiday-providers.mjs";
+import { loadOfficialHolidayYear, refreshHolidayCalendar, getHolidayApiConfig, officialHolidayDates } from "./src/server/holiday-providers.mjs";
 import { buildMobileHealthPayload } from "./src/server/mobile-health.mjs";
 import { createAsyncMutex } from "./src/server/async-mutex.mjs";
 import {runCatalogJob} from './src/server/transit-catalog.mjs';
@@ -248,6 +248,7 @@ function mobileApiDeps() {
           // Sequential per route, so each call sees the previous one's cache.
           loadArrival: (binding) => loadStoredTransit(binding, {
             now: new Date(), cache: transitCache || runtime?.transitCache,
+            holidays: officialHolidayDates(runtime?.holidayCalendar),
             loadArrival: () => loadWithCache({ key: ["live-arrivals", binding], ttlMs: LIVE_ARRIVAL_CACHE_TTL_MS,
               allowStaleOnError: false, loader: () => fetchLiveArrival(binding) }),
             loadHeadway: () => fetchBusHeadway(binding, { now: new Date() }),
@@ -408,7 +409,7 @@ let pushGatewayState = createPushGatewayState();
 async function loadSavedTransit(binding, now = new Date()) {
   const files = getActiveFiles();
   return loadStoredTransit(binding, {
-    now, cache:alarmRuntimeState.transitCache,
+    now, cache:alarmRuntimeState.transitCache, holidays:officialHolidayDates(alarmRuntimeState.holidayCalendar),
     loadArrival:() => loadWithCache({key:['live-arrivals',binding],ttlMs:LIVE_ARRIVAL_CACHE_TTL_MS,
       allowStaleOnError:false,loader:() => fetchLiveArrival(binding)}),
     loadHeadway:() => fetchBusHeadway(binding,{now}),
@@ -3493,7 +3494,7 @@ const server = createServer((request, response) => {
           previous:runtime?.automaticOptions,
           planning:{requiredArrivalTime:saved.user.requiredArrivalTime,boardingAccessMin:saved.commute.boardingAccessMin},
           loadArrival:binding=>loadStoredTransit(binding,{
-            now:new Date(),cache:runtime?.transitCache,
+            now:new Date(),cache:runtime?.transitCache,holidays:officialHolidayDates(runtime?.holidayCalendar),
             loadArrival:()=>loadWithCache({key:['live-arrivals',binding],ttlMs:LIVE_ARRIVAL_CACHE_TTL_MS,
               allowStaleOnError:false,loader:()=>fetchLiveArrival(binding)}),
             loadHeadway:()=>fetchBusHeadway(binding,{now:new Date()}),
