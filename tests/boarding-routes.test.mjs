@@ -45,3 +45,25 @@ test('opposite stop, mismatched identity, missing location and ambiguous stops f
  ]) await assert.rejects(lookupBoardingRoutes(binding,{...options,...overrides,routes:()=>assert.fail('must not query an unverified stop')}));
  assert.deepEqual(await lookupBoardingRoutes({...binding,posX:undefined},{...options,nearby:()=>assert.fail()}),{routes:[]});
 });
+
+// 2026-11-29: outside Gyeonggi a border stop is registered in each city and
+// TAGO lists only the asked city's routes. Twin stops (same name, within 40 m,
+// another city) add their routes, each keeping its own city and stop number.
+test('a TAGO border stop also lists the routes of its twin in the neighbouring city',async()=>{
+ const here={provider:'tago',nodeId:'MPB100',cityCode:'36010',stationName:'2호광장',posX:126.40,posY:34.80};
+ const twin={nodeId:'TSB200',cityCode:'36480',stationName:'2호 광장',posX:126.4002,posY:34.8001};
+ const far={nodeId:'TSB300',cityCode:'36480',stationName:'2호광장',posX:126.41,posY:34.80};
+ const other={nodeId:'TSB400',cityCode:'36480',stationName:'다른정류장',posX:126.40,posY:34.80};
+ const asked=[];
+ const result=await lookupBoardingRoutes(here,{env:{TAGO_SERVICE_KEY:'t'},nearby:async()=>[{...here,stationNumber:'1'},twin,far,other],
+  primary:async b=>{asked.push(`${b.cityCode}:${b.nodeId}`);
+   return b.cityCode==='36010' ? {provider:'tago',routes:[{routeId:'M1',routeNumber:'1',cityCode:'36010',nodeId:'MPB100'}]}
+     : {provider:'tago',routes:[{routeId:'Y1',routeNumber:'1'},{routeId:'Y200',routeNumber:'200'}]};}});
+ assert.deepEqual(asked,['36010:MPB100','36480:TSB200'],'only the twin within 40 m with the same name is asked');
+ assert.deepEqual(result.routes.map(r=>[r.routeNumber,r.cityCode,r.nodeId]),[['1','36010','MPB100'],['200','36480','TSB200']]);
+ // Twin lookup trouble never loses the stop's own routes.
+ const safe=await lookupBoardingRoutes(here,{env:{TAGO_SERVICE_KEY:'t'},nearby:async()=>{throw Error('down');},
+  primary:async()=>({provider:'tago',routes:[{routeId:'M1',routeNumber:'1'}]})});
+ assert.deepEqual(safe.routes.map(r=>r.routeId),['M1']);
+});
+

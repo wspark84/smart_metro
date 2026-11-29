@@ -1,6 +1,10 @@
 import {searchLiveStationRoutes,searchGyeonggiStations,searchGyeonggiStationRoutes} from './bus-providers.mjs';
 import {searchTagoNearbyStations} from './tago-api.mjs';
 import {sameHeadwayStation} from './tago-headway-binding.mjs';
+import {haversineDistanceMeters} from '../logic/commute.js';
+
+const TWIN_RADIUS_M=40;
+const stopName=v=>String(v || '').replace(/[\s.,·()\-]/g,'').replace(/(정류장|정류소)$/,'');
 
 // Resolve identities from both official APIs; never manufacture a regional ID.
 export async function lookupBoardingRoutes(binding, {
@@ -27,7 +31,36 @@ export async function lookupBoardingRoutes(binding, {
   let original, failure;
   try { original=await primary(binding); } catch(error) { failure=error; }
   if(failure) throw failure;
-  return original;
+  return withBorderTwins(original);
+
+  // 2026-11-29: outside Gyeonggi there is no province-wide API. A stop on a
+  // city border is often registered in both cities (same place and name, the
+  // same or a different stop number), and TAGO lists only the routes of the
+  // city it is asked about. Routes of the twin stops are added, each keeping
+  // its own city and stop number so its arrivals are asked in that city.
+  async function withBorderTwins(result) {
+    if(binding.provider!=='tago' || !result?.routes?.length || !Number.isFinite(x) || !Number.isFinite(y)) return result;
+    let twins;
+    try {
+      const here={lat:y,lng:x};
+      twins=(await nearby({serviceKey:env.TAGO_SERVICE_KEY,lat:y,lng:x})).filter(s=>
+        String(s.cityCode)!==String(binding.cityCode) && stopName(s.stationName)===stopName(binding.stationName) &&
+        (haversineDistanceMeters(here,{lat:Number(s.posY),lng:Number(s.posX)}) ?? Infinity)<=TWIN_RADIUS_M);
+    } catch { return result; }
+    const routes=[...result.routes];
+    const seen=new Set(routes.map(r=>String(r.routeNumber)));
+    for(const twin of twins) {
+      const nodeId=String(twin.nodeId || twin.stationId);
+      let found;
+      try { found=await primary({...binding,cityCode:twin.cityCode,nodeId,stationId:nodeId}); } catch { continue; }
+      for(const route of found?.routes || []) {
+        if(seen.has(String(route.routeNumber))) continue; // same bus listed by both cities: keep the first
+        seen.add(String(route.routeNumber));
+        routes.push({...route,cityCode:String(twin.cityCode),nodeId,stationId:nodeId});
+      }
+    }
+    return routes.length===result.routes.length ? result : {...result,routes};
+  }
 
   async function regionalRoutes() {
   const official=await nearby({serviceKey:env.TAGO_SERVICE_KEY,lat:y,lng:x});

@@ -55,7 +55,13 @@ test('nearby cache shares only identical coordinates and empty results stay empt
 test('missing official city or station IDs fail explicitly instead of guessing current city',async()=>{
   await assert.rejects(searchTagoNearbyStations({...binding,fetchImpl:async()=>reply({...station,citycode:undefined})}),/도시코드/);
   await assert.rejects(searchTagoNearbyStations({...binding,fetchImpl:async()=>reply({...station,nodeid:''})}),/고유번호/);
-  await assert.rejects(searchTagoNearbyStations({...binding,fetchImpl:async()=>reply([station,{...station,citycode:31020}])}),/도시 정보가 일치/);
+});
+
+// 2026-11-29: border stops are registered in two cities under one stop number
+// (e.g. 64 between 목포·무안). Both identities are kept, each with its own city.
+test('one stop number registered in two cities keeps both city identities',async()=>{
+  const rows=await searchTagoNearbyStations({...binding,lat:37.31,fetchImpl:async()=>reply([station,{...station,citycode:31020}])});
+  assert.deepEqual(rows.map(row=>`${row.cityCode}:${row.nodeId}`).sort(),[`${station.citycode}:${station.nodeid}`,`31020:${station.nodeid}`].sort());
 });
 
 test('nearby lookup carries official city and node into routes and arrivals, not submitted name-search city',async()=>{
