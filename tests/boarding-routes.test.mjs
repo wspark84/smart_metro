@@ -51,19 +51,24 @@ test('opposite stop, mismatched identity, missing location and ambiguous stops f
 // another city) add their routes, each keeping its own city and stop number.
 test('a TAGO border stop also lists the routes of its twin in the neighbouring city',async()=>{
  const here={provider:'tago',nodeId:'MPB100',cityCode:'36010',stationName:'2호광장',posX:126.40,posY:34.80};
- const twin={nodeId:'TSB200',cityCode:'36480',stationName:'2호 광장',posX:126.4002,posY:34.8001};
- const far={nodeId:'TSB300',cityCode:'36480',stationName:'2호광장',posX:126.41,posY:34.80};
+ const twin={nodeId:'TSB200',cityCode:'36480',stationName:'2호 광장',posX:126.40005,posY:34.80003};   // ~6 m: same stop
+ const across={nodeId:'TSB250',cityCode:'36480',stationName:'2호광장',posX:126.4002,posY:34.8001};    // ~21 m: across the road
  const other={nodeId:'TSB400',cityCode:'36480',stationName:'다른정류장',posX:126.40,posY:34.80};
  const asked=[];
- const result=await lookupBoardingRoutes(here,{env:{TAGO_SERVICE_KEY:'t'},nearby:async()=>[{...here,stationNumber:'1'},twin,far,other],
+ const result=await lookupBoardingRoutes(here,{env:{TAGO_SERVICE_KEY:'t'},nearby:async()=>[{...here,stationNumber:'1'},twin,across,other],
   primary:async b=>{asked.push(`${b.cityCode}:${b.nodeId}`);
-   return b.cityCode==='36010' ? {provider:'tago',routes:[{routeId:'M1',routeNumber:'1',cityCode:'36010',nodeId:'MPB100'}]}
-     : {provider:'tago',routes:[{routeId:'Y1',routeNumber:'1'},{routeId:'Y200',routeNumber:'200'}]};}});
- assert.deepEqual(asked,['36010:MPB100','36480:TSB200'],'only the twin within 40 m with the same name is asked');
- assert.deepEqual(result.routes.map(r=>[r.routeNumber,r.cityCode,r.nodeId]),[['1','36010','MPB100'],['200','36480','TSB200']]);
+   return b.cityCode==='36010' ? {provider:'tago',routes:[{routeId:'M1',routeNumber:'1',startStationName:'목포역',destinationName:'남악',cityCode:'36010',nodeId:'MPB100'}]}
+     : {provider:'tago',routes:[{routeId:'Y1',routeNumber:'1',startStationName:'목포역',destinationName:'남악'},
+       {routeId:'Y1B',routeNumber:'1',startStationName:'영암터미널',destinationName:'삼호'},{routeId:'Y200',routeNumber:'200'}]};}});
+ assert.deepEqual(asked,['36010:MPB100','36480:TSB200'],'only the same-place twin is asked, not the stop across the road');
+ // Same number and same ends = the same bus once; a different "1" of the other city stays.
+ assert.deepEqual(result.routes.map(r=>[r.routeId,r.cityCode,r.nodeId]),[['M1','36010','MPB100'],['Y1B','36480','TSB200'],['Y200','36480','TSB200']]);
+ // The stop's own city lists nothing: the twin's routes are still found.
+ const empty=await lookupBoardingRoutes(here,{env:{TAGO_SERVICE_KEY:'t'},nearby:async()=>[twin],
+  primary:async b=>b.cityCode==='36010' ? {provider:'tago',routes:[]} : {provider:'tago',routes:[{routeId:'Y200',routeNumber:'200'}]}});
+ assert.deepEqual(empty.routes.map(r=>r.routeId),['Y200']);
  // Twin lookup trouble never loses the stop's own routes.
  const safe=await lookupBoardingRoutes(here,{env:{TAGO_SERVICE_KEY:'t'},nearby:async()=>{throw Error('down');},
   primary:async()=>({provider:'tago',routes:[{routeId:'M1',routeNumber:'1'}]})});
  assert.deepEqual(safe.routes.map(r=>r.routeId),['M1']);
 });
-

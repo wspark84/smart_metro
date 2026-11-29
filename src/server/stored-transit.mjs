@@ -106,11 +106,17 @@ export async function loadStoredTransit(binding,{cache={},loadArrival,loadHeadwa
     // The close bus is gone and no next one is announced yet (long interval):
     // it passed. The last observation stays as the planning anchor.
     const passedAt = detectPassage(observation, {fetchedAt:now.toISOString(),noVehicles:true});
+    if (passedAt) {
+      // Marked so a later "no bus" answer cannot record the same bus again
+      // at a different estimated time; arrivals stay as the planning anchor.
+      observation = {...observation,passed:true};
+      next.observations = replace(next.observations,{key:stopKey,snapshot:observation});
+      dirty = true;
+    }
     const days = passedAt ? addPassage(next.passages.find(item=>item.key===stopKey)?.days, passedAt, now) : null;
     if (days) {
       next.passages = replace(next.passages,{key:stopKey,days});
       await Promise.resolve().then(()=>recordPassage(binding,passedAt)).catch(()=>false);
-      dirty = true;
     }
   }
   if (dirty) await saveCache(next);

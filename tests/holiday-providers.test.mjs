@@ -14,15 +14,15 @@ test('gateway errors and malformed responses never become an empty holiday calen
   assert.throws(()=>parseHolidayXml('<html>error</html>'));
 });
 
-test('automatic holiday calendar loads this and next year once per Korean calendar month and retains data on failure',async()=>{
+test('automatic holiday calendar loads last, this and next year once per Korean calendar month and retains data on failure',async()=>{
   const called=[];
   const loader=async year=>{called.push(year);return {holidays:[{date:`${year}-01-01`,name:'새해',isHoliday:true}],fetchedAt:'2026-09-29T00:00:00Z'};};
   const first=await refreshHolidayCalendar({}, {now:new Date('2026-09-29T00:00:00Z'),loader});
-  assert.deepEqual(called,['2026','2027']);
-  assert.equal(first.holidays.length,2);
+  assert.deepEqual(called,['2025','2026','2027']);
+  assert.equal(first.holidays.length,3);
   assert.equal(await refreshHolidayCalendar(first,{now:new Date('2026-09-29T10:00:00Z'),loader}),first);
   assert.equal(await refreshHolidayCalendar(first,{now:new Date('2026-09-30T14:59:59Z'),loader}),first);
-  assert.equal(called.length,2);
+  assert.equal(called.length,3);
   const failed=await refreshHolidayCalendar(first,{now:new Date('2026-09-30T15:00:00Z'),loader:async()=>{throw Error('offline');}});
   assert.deepEqual(failed.holidays,first.holidays);
   assert.ok(failed.error);

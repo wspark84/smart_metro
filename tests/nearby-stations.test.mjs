@@ -28,6 +28,9 @@ test('a partial saved catalog is merged with live results, not used alone', asyn
   const result = await searchNearbyBoardingStations(point, {tago:async () => live, catalog:async () => saved, fetchImpl:() => { throw Error('unexpected'); }});
   assert.deepEqual(result.stations.map(s => s.nodeId).sort(), ['GGB203000092', 'GGB203000433']);
   assert.equal(result.source, 'merged');
+  // The same stop renamed since it was saved: the live answer wins.
+  const renamed = await searchNearbyBoardingStations(point, {tago:async () => [{...saved[0], stationName:'수원컨벤션센터(신)'}], catalog:async () => saved, fetchImpl:() => { throw Error('unexpected'); }});
+  assert.equal(renamed.stations[0].stationName, '수원컨벤션센터(신)');
   // Live down and no regional key: the saved catalog still answers.
   const fallback = await searchNearbyBoardingStations(point, {env:{}, tago:async () => { throw Error('TAGO 99'); }, catalog:async () => saved});
   assert.deepEqual(fallback, {provider:'tago', stations:saved, source:'database'});

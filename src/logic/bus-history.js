@@ -28,6 +28,7 @@ export function dayTypeOf(date, holidays = []) {
 // current.noVehicles: the provider answered that no bus of this route is
 // approaching now; the close bus has gone and the next is beyond the horizon.
 export function detectPassage(previous, current) {
+  if (previous?.passed) return null; // this observed bus was already recorded
   const prevAt = Date.parse(previous?.fetchedAt || ''), curAt = Date.parse(current?.fetchedAt || '');
   const prevFirst = previous?.arrivalsMin?.[0], curFirst = current?.noVehicles ? Infinity : current?.arrivalsMin?.[0];
   if (![prevAt, curAt, prevFirst].every(Number.isFinite) || !(Number.isFinite(curFirst) || curFirst === Infinity)) return null;

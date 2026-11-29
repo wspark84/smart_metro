@@ -175,6 +175,12 @@ test('a close bus followed by "no bus approaching" is recorded as passed, once, 
   const gone = await check('2026-11-29T09:25:00Z', none);
   await check('2026-11-29T09:26:00Z', none);
   assert.deepEqual(recorded, ['2026-11-29T09:24:00.000Z'], 'passed at its announced time, recorded once');
+  // Codex review: 4 min away at 08:00, "no bus" at 08:00:30 and again at 08:04 is still one bus.
+  cache = {}; recorded.length = 0;
+  await check('2026-11-30T23:00:00Z', async () => ({value:{arrivalsMin:[4], lineNumber:'7'}, fetchedAt:'2026-11-30T23:00:00.000Z', cacheStatus:'live'}));
+  await check('2026-11-30T23:00:30Z', none);
+  await check('2026-11-30T23:04:00Z', none);
+  assert.equal(recorded.length, 1);
   assert.match(gone.value.arrivalMessage, /오는 버스 정보가 없어요/);
   assert.equal(gone.value.lastObservation.arrivalsMin[0], 2, 'the last real observation stays the anchor');
 });

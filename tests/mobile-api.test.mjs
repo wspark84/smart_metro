@@ -289,3 +289,30 @@ test("manual refresh: checks once, then only after 3 minutes; the screen refresh
   assert.equal(sent[3].status, 200);
   assert.equal(calls, 2);
 });
+
+// 2026-11-29 review: "no route" schedules a retry in 30 minutes and the app hides
+// its refresh button, but without the alarm on nothing refreshed it all day.
+test("a no-route result is looked up again from the screen once its 30-minute retry is due, not before", async () => {
+  const sent = [];
+  let lookups = 0, planningSeen = null;
+  const ready = applyCommuteSetup(base(), setupPatch);
+  ready.officialHolidays = [{ date: "2026-12-25", isHoliday: true }];
+  let clock = new Date("2026-11-30T05:30:00+09:00");
+  let stored = { queryKey: "q", fetchedAt: clock.toISOString(), updatedAt: clock.toISOString(), options: [], autoRefresh: "scheduled",
+    nextRefreshAt: new Date(clock.getTime() + 30 * 60_000).toISOString() };
+  const deps = { sendJson: (_res, status, body) => sent.push({ status, body }), isTrustedMutation: () => true, readJsonBody: async () => ({}),
+    authenticate: async () => ({ user: { id: "u1" } }), subscriptionStatus: async () => ({ active: false }), now: () => clock,
+    withUserDocuments: async (_auth, work) => work({ readState: async () => ready, saveState: async (s) => s, lastOptions: () => stored,
+      loadOptions: async (_q, planning, mode) => { planningSeen = planning; if (mode.cachedOnly) return stored; lookups++;
+        return { ...stored, options: [], fetchedAt: clock.toISOString(), nextRefreshAt: new Date(clock.getTime() + 30 * 60_000).toISOString() }; },
+      saveOptions: async (value) => { stored = value; } }) };
+  await handleMobileApi({ method: "GET", url: "/api/mobile/home" }, {}, deps);
+  assert.equal(lookups, 0, "not due yet");
+  assert.equal(sent[0].body.forecast.status, "no-route");
+  assert.deepEqual(planningSeen.holidays, ["2026-12-25"], "route planning gets the same holidays as the alarm plan");
+  clock = new Date(clock.getTime() + 31 * 60_000);
+  await handleMobileApi({ method: "GET", url: "/api/mobile/home" }, {}, deps);
+  assert.equal(lookups, 1, "due: looked up again");
+  await handleMobileApi({ method: "GET", url: "/api/mobile/home" }, {}, deps);
+  assert.equal(lookups, 1, "the next retry waits another 30 minutes");
+});

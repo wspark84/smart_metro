@@ -3,7 +3,12 @@ import {searchTagoNearbyStations} from './tago-api.mjs';
 import {sameHeadwayStation} from './tago-headway-binding.mjs';
 import {haversineDistanceMeters} from '../logic/commute.js';
 
-const TWIN_RADIUS_M=40;
+// A stop registered in two cities sits at (nearly) the same coordinates; the
+// stop across the road is usually 20 m or more away (Codex review 2026-11-29).
+const TWIN_RADIUS_M=15;
+// Same bus only when number and both ends agree; two cities can each run a "1".
+const routeIdentity=r=>[r.routeNumber,r.startStationName || '',r.destinationName || ''].map(String).join('|');
+const knownEnds=r=>Boolean(r.startStationName && r.destinationName);
 const stopName=v=>String(v || '').replace(/[\s.,·()\-]/g,'').replace(/(정류장|정류소)$/,'');
 
 // Resolve identities from both official APIs; never manufacture a regional ID.
@@ -39,7 +44,7 @@ export async function lookupBoardingRoutes(binding, {
   // city it is asked about. Routes of the twin stops are added, each keeping
   // its own city and stop number so its arrivals are asked in that city.
   async function withBorderTwins(result) {
-    if(binding.provider!=='tago' || !result?.routes?.length || !Number.isFinite(x) || !Number.isFinite(y)) return result;
+    if(binding.provider!=='tago' || !Number.isFinite(x) || !Number.isFinite(y)) return result;
     let twins;
     try {
       const here={lat:y,lng:x};
@@ -47,19 +52,19 @@ export async function lookupBoardingRoutes(binding, {
         String(s.cityCode)!==String(binding.cityCode) && stopName(s.stationName)===stopName(binding.stationName) &&
         (haversineDistanceMeters(here,{lat:Number(s.posY),lng:Number(s.posX)}) ?? Infinity)<=TWIN_RADIUS_M);
     } catch { return result; }
-    const routes=[...result.routes];
-    const seen=new Set(routes.map(r=>String(r.routeNumber)));
+    const routes=[...(result?.routes || [])];
+    const seen=new Set(routes.filter(knownEnds).map(routeIdentity));
     for(const twin of twins) {
       const nodeId=String(twin.nodeId || twin.stationId);
       let found;
       try { found=await primary({...binding,cityCode:twin.cityCode,nodeId,stationId:nodeId}); } catch { continue; }
       for(const route of found?.routes || []) {
-        if(seen.has(String(route.routeNumber))) continue; // same bus listed by both cities: keep the first
-        seen.add(String(route.routeNumber));
+        if(knownEnds(route) && seen.has(routeIdentity(route))) continue; // same bus listed by both cities
+        if(knownEnds(route)) seen.add(routeIdentity(route));
         routes.push({...route,cityCode:String(twin.cityCode),nodeId,stationId:nodeId});
       }
     }
-    return routes.length===result.routes.length ? result : {...result,routes};
+    return routes.length===(result?.routes?.length || 0) ? result : {...(result || {provider:'tago'}),routes};
   }
 
   async function regionalRoutes() {

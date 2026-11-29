@@ -86,7 +86,13 @@ import { loadWithCache } from "./src/server/request-cache.mjs";
 import { estimateCommuteRoute, getRouteApiConfig } from "./src/server/route-providers.mjs";
 import { fetchTransitRoutes, refreshTransitJourney } from "./src/server/transit-providers.mjs";
 import {refreshJourneyOptions,watchWhileOff} from './src/server/automatic-journeys.mjs';
-import {transitQueryForState} from './src/logic/transit-journey.js';
+import {transitQueryForState,transitQueryKey} from './src/logic/transit-journey.js';
+
+// The same holidays the alarm plan uses (src/server/alarm-plan.mjs getHolidayDates),
+// so route planning and the alarm agree on weekday public holidays.
+const recordingWatchActive = (options, now) => Boolean(options?.watchBinding) && Date.parse(options?.watchUntil || '') > now.getTime();
+const planningHolidays = (state) => mergeHolidayDates(state?.holidayDates,
+  (Array.isArray(state?.officialHolidays) ? state.officialHolidays : []).filter((item) => item?.isHoliday).map((item) => item.date));
 import { buildTestPushPreview } from "./src/server/test-push.mjs";
 import { buildUserDataFilePath } from "./src/server/user-storage.mjs";
 import { isAssetPath, resolvePublicStaticFile } from "./src/server/static-assets.mjs";
@@ -1056,7 +1062,7 @@ async function tickAlarmRuntime(now = new Date()) {
     try {
       const automaticOptions=await refreshJourneyOptions(transitQueryForState(state),{
         loadArrival:loadSavedTransit,previous:alarmRuntimeState.automaticOptions,now,
-        planning:{requiredArrivalTime:state.user.requiredArrivalTime,boardingAccessMin:state.commute.boardingAccessMin}});
+        planning:{requiredArrivalTime:state.user.requiredArrivalTime,boardingAccessMin:state.commute.boardingAccessMin,holidays:planningHolidays(state)}});
       alarmRuntimeState={...alarmRuntimeState,automaticOptions};
       state={...state,commute:{...state.commute,automaticOptions}};
     } catch {state={...state,commute:{...state.commute,automaticOptions:null}};}
@@ -1064,16 +1070,25 @@ async function tickAlarmRuntime(now = new Date()) {
       Date.parse(alarmRuntimeState.automaticOptions.watchUntil || '')>now.getTime()) {
     // Alarms off today (출발했어요 / 알림 끄기): keep recording the told bus.
     alarmRuntimeState={...alarmRuntimeState,automaticOptions:await watchWhileOff(alarmRuntimeState.automaticOptions,{loadArrival:loadSavedTransit,now})};
-  } else if(isRecordingWindow(state,now)) {
+  } else if(isRecordingWindow(state,now) || recordingWatchActive(alarmRuntimeState.recordingOptions,now)) {
     // 기록용 조회 (대표 결정 2026-11-29): alarm off, off today or a skipped holiday.
     // The usual stops are checked on the same schedule as a live morning, kept
     // apart from automaticOptions so the alarm plan never sees it: nothing rings.
+    // The told bus is still watched after the arrival time until it has passed.
+    const planning={requiredArrivalTime:state.user.requiredArrivalTime,boardingAccessMin:state.commute.boardingAccessMin,holidays:planningHolidays(state)};
+    const query=transitQueryForState(state);
     try {
-      const recordingOptions=await refreshJourneyOptions(transitQueryForState(state),{
-        loadArrival:loadSavedTransit,previous:alarmRuntimeState.recordingOptions,now,
-        planning:{requiredArrivalTime:state.user.requiredArrivalTime,boardingAccessMin:state.commute.boardingAccessMin}});
+      const recordingOptions=await refreshJourneyOptions(query,{
+        loadArrival:loadSavedTransit,previous:alarmRuntimeState.recordingOptions,now,planning});
       alarmRuntimeState={...alarmRuntimeState,recordingOptions};
-    } catch { /* Recording is best effort; it never affects alarms. */ }
+    } catch(error) {
+      // Best effort, but a stop whose lookup keeps failing must not search
+      // routes again on every job (about every minute): wait 30 minutes.
+      alarmRuntimeState={...alarmRuntimeState,recordingOptions:{queryKey:transitQueryKey(query),fetchedAt:now.toISOString(),
+        updatedAt:now.toISOString(),planningKey:JSON.stringify([planning.requiredArrivalTime,planning.boardingAccessMin]),options:[],
+        autoRefresh:'scheduled',nextRefreshAt:new Date(now.getTime()+30*60_000).toISOString(),
+        failure:String(error?.routeFailureCode || error?.code || 'RECORDING_FAILED').slice(0,40)}};
+    }
   }
   if (state.commute?.routingMode!=='all-routes' && isAlarmRefreshWindow(state, now)) state = await refreshTransitJourney(state, now, async (query) => {
     const cached = await loadWithCache({ key: ['transit-route', query], ttlMs: 5 * 60_000,
@@ -1116,7 +1131,7 @@ async function tickAlarmRuntime(now = new Date()) {
   const scheduled = await reconcileTripSchedules(paidSchedules?state:{...state,tripSchedules:[]},alarmRuntimeState.tripContexts,now,{
     accuracyRuntime:busAccuracyRuntimeState,
     refresh:(trip,previous,at)=>refreshJourneyOptions(transitQueryForState(trip),{loadArrival:loadSavedTransit,previous,now:at,
-      planning:{requiredArrivalTime:trip.user.requiredArrivalTime,boardingAccessMin:trip.commute.boardingAccessMin}}),
+      planning:{requiredArrivalTime:trip.user.requiredArrivalTime,boardingAccessMin:trip.commute.boardingAccessMin,holidays:planningHolidays(state)}}),
     watch:(previous,at)=>watchWhileOff(previous,{loadArrival:loadSavedTransit,now:at}),
   });
   alarmRuntimeState={...alarmRuntimeState,tripContexts:scheduled.contexts};
@@ -2742,7 +2757,7 @@ async function handleRequest(request, response) {
       const query=await readJsonBody(request);
       const saved=await readEffectiveAppState();
       const result=await refreshJourneyOptions(query,{loadArrival:loadSavedTransit,previous:alarmRuntimeState.automaticOptions,
-        planning:{requiredArrivalTime:saved.user.requiredArrivalTime,boardingAccessMin:saved.commute.boardingAccessMin}});
+        planning:{requiredArrivalTime:saved.user.requiredArrivalTime,boardingAccessMin:saved.commute.boardingAccessMin,holidays:planningHolidays(saved)}});
       alarmRuntimeState={...alarmRuntimeState,automaticOptions:result};
       await writeAlarmRuntimeState(alarmRuntimeState,getActiveFiles().alarmRuntime);
       response.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
@@ -3503,7 +3518,7 @@ const server = createServer((request, response) => {
         const runtime=await readAlarmRuntimeState(files.alarmRuntime);
         return refreshJourneyOptions(input,{
           previous:runtime?.automaticOptions,
-          planning:{requiredArrivalTime:saved.user.requiredArrivalTime,boardingAccessMin:saved.commute.boardingAccessMin},
+          planning:{requiredArrivalTime:saved.user.requiredArrivalTime,boardingAccessMin:saved.commute.boardingAccessMin,holidays:planningHolidays(saved)},
           loadArrival:binding=>loadStoredTransit(binding,{
             now:new Date(),cache:runtime?.transitCache,holidays:officialHolidayDates(runtime?.holidayCalendar),
             loadArrival:()=>loadWithCache({key:['live-arrivals',binding],ttlMs:LIVE_ARRIVAL_CACHE_TTL_MS,

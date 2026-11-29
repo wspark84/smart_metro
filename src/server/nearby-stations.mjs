@@ -26,7 +26,7 @@ export async function searchNearbyBoardingStations({lat,lng},{env=process.env,fe
   const saved=savedResult.status==='fulfilled' && Array.isArray(savedResult.value) ? savedResult.value : [];
   const live=liveResult.status==='fulfilled' && Array.isArray(liveResult.value) ? liveResult.value : [];
   const originalError=liveResult.status==='rejected' ? liveResult.reason : undefined;
-  if(live.length) return saved.length ? {provider:'tago',stations:mergeStations(live,saved),source:'merged'} : {provider:'tago',stations:live};
+  if(live.length) return saved.length ? {provider:'tago',stations:mergeStations(saved,live),source:'merged'} : {provider:'tago',stations:live};
   if(!env.GYEONGGI_SERVICE_KEY) {
     if(saved.length) return {provider:'tago',stations:saved,source:'database'};
     if(originalError) throw originalError;
