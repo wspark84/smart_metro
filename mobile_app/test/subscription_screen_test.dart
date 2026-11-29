@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -30,5 +31,21 @@ void main() {
     expect(find.byType(FilledButton),findsNothing);
     expect(find.text('구독 관리 · 해지'),findsOneWidget);
     await tester.pumpWidget(const SizedBox());billing.dispose();
+  });
+  testWidgets('iPhone copy promises Time Sensitive alerts, not silent-mode voice', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 3200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    final billing=PlayBilling(MobileApiClient(),'test');
+    try {
+      await tester.pumpWidget(MaterialApp(home:SubscriptionScreen(billing:billing)));
+      expect(find.textContaining('즉시 알림'),findsOneWidget);
+      expect(find.textContaining('목소리'),findsNothing);
+      expect(find.textContaining('Google Play'),findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+      billing.dispose();
+    }
   });
 }
