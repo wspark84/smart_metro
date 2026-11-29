@@ -56,6 +56,13 @@ function toMinutesFromSeconds(value) {
   return Math.max(0, Math.round(seconds / 60));
 }
 
+// The provider answered normally but no bus of this route is approaching
+// (long interval, before the first or after the last bus). Not a failure:
+// callers tell it apart by code (2026-11-29: it was shown as "도착정보를
+// 정상적으로 받지 못했습니다" and a bus that had just passed was never recorded).
+export const NO_VEHICLES = "NO_VEHICLES";
+const noVehicles = (message) => Object.assign(new Error(message), { code: NO_VEHICLES });
+
 function toMinutesFromMessage(message) {
   const match = String(message ?? "").match(/(\d+)/);
   return match ? Number(match[1]) : null;
@@ -135,6 +142,8 @@ function matchesRouteNumber(row, routeNumber) {
 
 export function parseSeoulArrivalXml(xml) {
   const headerCode = getXmlValue(xml, "headerCd");
+  // 4 = 결과가 없습니다 (no bus on the way).
+  if (headerCode === "4") throw noVehicles("Seoul API returned no arrival rows.");
   if (headerCode && headerCode !== "0") {
     throw new Error(`Seoul API error: ${getXmlValue(xml, "headerMsg") || headerCode}`);
   }
@@ -218,8 +227,9 @@ export function parseSeoulStationRoutesXml(xml) {
 
 export function normalizeSeoulArrival(row) {
   const arrivals = normalizeArrivalMinutes([row.firstMinutes, row.secondMinutes]);
+  // 운행종료 / 출발대기: the row is there but no bus is timed.
   if (!arrivals.length) {
-    throw new Error("Seoul API row did not include valid arrival minutes.");
+    throw noVehicles("Seoul API row did not include valid arrival minutes.");
   }
 
   return {
@@ -268,13 +278,17 @@ export function normalizeSeoulStationRoutes(rows) {
 export function normalizeGyeonggiArrival(payload, { routeId = "", routeNumber = "" } = {}) {
   const rows = readGyeonggiRows(payload);
   if (!rows.length) {
+    const code = String(payload?.response?.msgHeader?.resultCode ?? payload?.msgHeader?.resultCode ?? "");
+    // 4 = 결과가 존재하지 않습니다 (no bus approaching); 0 with an empty list means the same.
+    if (code === "4" || code === "0") throw noVehicles("Gyeonggi API returned no arrival rows.");
     throw new Error("Gyeonggi API returned no arrival rows.");
   }
 
   const matched = routeId
     ? rows.find((row) => matchesRouteId(row, routeId))
     : routeNumber ? rows.find((row) => matchesRouteNumber(row, routeNumber)) : rows[0];
-  if (!matched) throw new Error("Gyeonggi API returned no arrivals for the selected route.");
+  // GBIS lists only the routes with a bus approaching the stop.
+  if (!matched) throw noVehicles("Gyeonggi API returned no arrivals for the selected route.");
 
   const arrivals = normalizeArrivalMinutes([
     toFiniteNumber(pickFirst(matched, ["predictTime1", "predictTime"])),
@@ -282,7 +296,7 @@ export function normalizeGyeonggiArrival(payload, { routeId = "", routeNumber = 
   ]);
 
   if (!arrivals.length) {
-    throw new Error("Gyeonggi API row did not include valid arrival minutes.");
+    throw noVehicles("Gyeonggi API row did not include valid arrival minutes.");
   }
 
   return {
@@ -360,7 +374,7 @@ export function normalizeTagoArrival(payload, selection = "") {
   const rows = asArray(items).filter((row) => !nodeId || String(row.nodeid ?? "").trim() === nodeId);
 
   if (!rows.length) {
-    throw new Error("TAGO API returned no arrival rows.");
+    throw noVehicles("TAGO API returned no arrival rows.");
   }
 
   let candidates = routeId
@@ -371,7 +385,7 @@ export function normalizeTagoArrival(payload, selection = "") {
     candidates = rows.filter((row) => String(row.routeid ?? "").trim() === routeNumber);
   }
   const matched = candidates[0];
-  if (!matched) throw new Error("TAGO API returned no arrivals for the selected route.");
+  if (!matched) throw noVehicles("TAGO API returned no arrivals for the selected route.");
   const identities = new Set(candidates.map((row) => `${String(row.nodeid ?? "").trim()}|${String(row.routeid ?? row.routeno ?? "").trim()}`));
   if (identities.size > 1) throw new Error("TAGO 노선이 여러 개입니다. 정확한 nodeId와 routeId를 선택해 주세요.");
   // arrtime is seconds; retain fractions and every vehicle for deadline decisions.
@@ -557,7 +571,13 @@ export async function fetchTagoArrival({ serviceKey, cityCode, nodeId, routeId, 
   if (!String(routeId ?? "").trim() && !String(routeNumber ?? "").trim()) {
     throw new Error("TAGO live binding requires routeId or routeNumber.");
   }
-  const rows = await fetchTagoArrivalRows({ serviceKey, cityCode, nodeId, routeId, fetchImpl });
+  let rows;
+  try { rows = await fetchTagoArrivalRows({ serviceKey, cityCode, nodeId, routeId, fetchImpl }); }
+  catch (error) {
+    // 03 = NODATA_ERROR: the stop answered, no bus is on the way.
+    if (error?.apiCode === 3) throw noVehicles("TAGO API returned no arrival rows.");
+    throw error;
+  }
   return normalizeTagoArrival({ response: { body: { items: { item: rows } } } }, { routeId, routeNumber, nodeId });
 }
 
