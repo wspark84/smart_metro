@@ -26,14 +26,19 @@ export function subscriptionRequired() {
 export function assertTripScheduleChange(previous,next,active) {
   if(!active && JSON.stringify(previous?.tripSchedules || [])!==JSON.stringify(next?.tripSchedules || [])) throw subscriptionRequired();
 }
-// 대표 결정 2026-12-02: without a subscription an alarm is one-time and cannot
-// be set more than 12 hours before the arrival time.
+// 대표 결정 2026-12-02/03: without a subscription an alarm is one-time, for
+// today only (an arrival time already past is not moved to tomorrow), and
+// cannot be set more than 12 hours before the arrival time.
 export const FREE_ALARM_AHEAD_MS = 12 * 60 * 60_000;
-export function freeAlarmTooEarly(state,now=new Date()) {
-  return combineDateAndTime(now,state?.user?.requiredArrivalTime)-now>FREE_ALARM_AHEAD_MS;
+// 'passed' | 'early' | null (can be set now).
+export function freeAlarmBlock(state,now=new Date()) {
+  // No valid arrival time yet: nothing to judge (it would read as 00:00).
+  if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(state?.user?.requiredArrivalTime || ''))) return null;
+  const left=combineDateAndTime(now,state.user.requiredArrivalTime)-now;
+  return left<=0 ? 'passed' : left>FREE_ALARM_AHEAD_MS ? 'early' : null;
 }
 export function armFreeHomeAlarm(state,now=new Date()) {
-  return {...state,schedule:{...state?.schedule,oneTimeDate:freeAlarmTooEarly(state,now)?null:dateOnlyKey(now)}};
+  return {...state,schedule:{...state?.schedule,oneTimeDate:freeAlarmBlock(state,now)?null:dateOnlyKey(now)}};
 }
 export function enforceFreeHomeDate(state,now=new Date()) {
   return state.schedule?.oneTimeDate===dateOnlyKey(now)?state:

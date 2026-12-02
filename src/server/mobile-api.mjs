@@ -9,7 +9,7 @@ import { parseSubwayRouteId, isTimetableSubwayRoute } from "../logic/station-sea
 import { findNearbyStops, describeStop } from "./stop-finder.mjs";
 import { regionalBusProvider } from "./bus-providers.mjs";
 import { createUserThrottle } from "./ops-access.mjs";
-import { armFreeHomeAlarm, freeAlarmTooEarly, FREE_ALARM_AHEAD_MS } from "./play-subscription.mjs";
+import { armFreeHomeAlarm, freeAlarmBlock, FREE_ALARM_AHEAD_MS } from "./play-subscription.mjs";
 
 const PROVIDERS = new Set(["seoul", "gyeonggi", "tago", "subway"]);
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -214,7 +214,10 @@ export function applyTodayAlarm(previous, enabled, now = new Date(), { departed 
   return state;
 }
 
-function tooEarlyError(state, now) {
+function freeAlarmError(block, state, now) {
+  if (block === "passed") {
+    return fail(400, `구독하지 않으면 오늘 알람만 설정할 수 있어요. ${state.user.requiredArrivalTime}은 이미 지났어요. 다음 날 알람은 그날 켜 주세요.`);
+  }
   const opens = new Date(combineDateAndTime(now, state.user.requiredArrivalTime).getTime() - FREE_ALARM_AHEAD_MS);
   return fail(400, `알람은 도착 시각 12시간 전부터 설정할 수 있어요. ${state.user.requiredArrivalTime} 도착은 ${kstClock(opens)}부터 켤 수 있어요.`);
 }
@@ -224,7 +227,8 @@ function tooEarlyError(state, now) {
 function armAfterSetup(previous, next, subscription, now) {
   if (repeatSummary(next).enabled || !commuteChanged(previous, next)) return next;
   const timeChanged = previous?.user?.requiredArrivalTime !== next.user?.requiredArrivalTime;
-  if (timeChanged && setupSummary(previous).complete && freeAlarmTooEarly(next, now) && subscriptionEnded(subscription)) throw tooEarlyError(next, now);
+  const block = freeAlarmBlock(next, now);
+  if (timeChanged && block && setupSummary(previous).complete && subscriptionEnded(subscription)) throw freeAlarmError(block, next, now);
   return armFreeHomeAlarm(next, now);
 }
 
@@ -234,7 +238,8 @@ function applyTodayRequest(previous, input, subscription, now) {
   const state = repeatSummary(previous).enabled && subscriptionEnded(subscription) ? applyRepeat(previous, { enabled: false }) : previous;
   const next = applyTodayAlarm(state, enabled, now, { departed: input?.departed === true });
   if (!enabled || repeatSummary(next).enabled) return next;
-  if (freeAlarmTooEarly(next, now)) throw tooEarlyError(next, now);
+  const block = freeAlarmBlock(next, now);
+  if (block) throw freeAlarmError(block, next, now);
   return armFreeHomeAlarm(next, now);
 }
 

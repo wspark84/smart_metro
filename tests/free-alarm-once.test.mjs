@@ -99,3 +99,21 @@ test('whole-document saves cannot arm a later date or more than 12 hours ahead',
   assert.equal(arm('09:00'), '2026-12-03');
   assert.equal(arm('19:00'), null);
 });
+
+// 대표 결정 2026-12-03: without a subscription only today's alarm. At 22:00 an
+// 08:00 arrival is not quietly moved to tomorrow, and is not shown as "on".
+test('a time already past today is not set for tomorrow without a subscription', async () => {
+  const a = app({state:applyCommuteSetup(base(), patch), at:'2026-12-03T22:00:00+09:00'});
+  const bell = await a.call('today', {enabled:true});
+  assert.equal(bell.status, 400);
+  assert.match(bell.body.error, /오늘 알람만/);
+  assert.equal((await a.call('home')).body.today.armed, false);
+  const change = await a.call('setup', {requiredArrivalTime:'08:00'});
+  assert.equal(change.status, 400);
+  assert.match(change.body.error, /이미 지났어요/);
+  assert.equal((await a.call('setup', {requiredArrivalTime:'23:30'})).body.today.armed, true, 'later today is fine');
+  // Subscribers set any time; the repeat covers tomorrow.
+  const paid = app({state:applyCommuteSetup(base(), patch), subscription:{active:true}, at:'2026-12-03T22:00:00+09:00'});
+  assert.equal((await paid.call('setup', {requiredArrivalTime:'08:00'})).status, 200);
+  assert.equal(armFreeHomeAlarm({user:{requiredArrivalTime:'08:00'}, schedule:{}}, new Date('2026-12-03T22:00:00+09:00')).schedule.oneTimeDate, null);
+});
