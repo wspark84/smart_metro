@@ -235,8 +235,9 @@ function mobileApiDeps() {
           state.user.name = auth.user.name || state.user.name;
           return state;
         },
-        async saveState(next) {
-          const state = armFreeHomeAlarm(next);
+        // Never arms by itself: mobile-api arms the one-time alarm only when the
+        // person turns it on or changes the commute (대표 결정 2026-12-02).
+        async saveState(state) {
           // Both documents commit in the same optimistic transaction.
           await Promise.all([writeAppState(state, files.appState), writeDomainSnapshot(projectDomainSnapshot(state), files.domain)]);
           return state;

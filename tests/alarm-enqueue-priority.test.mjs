@@ -17,14 +17,14 @@ test('alarm jobs: armed users first, recording watch keeps a job until the bus h
       create function net.http_post(url text, headers jsonb, body jsonb, timeout_milliseconds integer) returns bigint language sql as $$ insert into net.calls(body) values(body) returning 1::bigint $$;`);
     await db.exec(await readFile(new URL('../supabase/migrations/202611290004_recording_watch_and_alarm_priority.sql', import.meta.url), 'utf8'));
     const today = (await db.query("select to_char(now() at time zone 'Asia/Seoul','YYYY-MM-DD') as d")).rows[0].d;
-    const soon = (await db.query("select to_char((now() at time zone 'Asia/Seoul') + interval '2 hours','HH24:MI') as t")).rows[0].t;
-    const home = (extra) => ({commute:{planningBindingKey:'k'}, live:{provider:'gyeonggi'}, user:{requiredArrivalTime:soon}, schedule:{...extra}});
+    const watch = minutes => ({recordingOptions:{watchUntil:new Date(Date.now() + minutes * 60_000).toISOString()}});
+    const home = (extra) => ({commute:{planningBindingKey:'k'}, live:{provider:'gyeonggi'}, user:{requiredArrivalTime:'00:00'}, schedule:{...extra}});
     // The recorder has no arrival time soon, only a watch on the told bus (past the arrival time).
     await db.query("insert into public.smart_metro_documents values($1,'app-state',$2),($3,'app-state',$4),($5,'app-state',$6)",
       [recorder, {...home({snoozeDate:today}), user:{requiredArrivalTime:'00:00'}}, armed, home({oneTimeDate:today}), done, {...home({snoozeDate:today}), user:{requiredArrivalTime:'00:00'}}]);
-    await db.query("insert into public.smart_metro_documents values($1,'alarm-runtime',$2),($3,'alarm-runtime',$4)",
-      [recorder, {recordingOptions:{watchUntil:new Date(Date.now() + 10 * 60_000).toISOString().replace(/\.\d+Z$/, 'Z')}},
-       done, {recordingOptions:{watchUntil:new Date(Date.now() - 60_000).toISOString().replace(/\.\d+Z$/, 'Z')}}]);
+    // Everyone is eligible through a watch, so the test does not depend on the time of day.
+    await db.query("insert into public.smart_metro_documents values($1,'alarm-runtime',$2),($3,'alarm-runtime',$4),($5,'alarm-runtime',$6)",
+      [recorder, watch(10), armed, watch(10), done, watch(-1)]);
     // Make the recorder the "oldest scheduled" so only the armed flag can put the armed user first.
     await db.query("insert into smart_metro_private.alarm_jobs(user_id,expires_at,scheduled_at) values($1, now()-interval '1 minute', now()-interval '1 day')", [armed]);
     assert.equal((await db.query('select smart_metro_private.enqueue_alarm_jobs() as n')).rows[0].n, 2);

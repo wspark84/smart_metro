@@ -9,6 +9,7 @@ import { parseSubwayRouteId, isTimetableSubwayRoute } from "../logic/station-sea
 import { findNearbyStops, describeStop } from "./stop-finder.mjs";
 import { regionalBusProvider } from "./bus-providers.mjs";
 import { createUserThrottle } from "./ops-access.mjs";
+import { armFreeHomeAlarm, freeAlarmTooEarly, FREE_ALARM_AHEAD_MS } from "./play-subscription.mjs";
 
 const PROVIDERS = new Set(["seoul", "gyeonggi", "tago", "subway"]);
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -165,10 +166,15 @@ export function alertsSummary(state) {
   return { minutes: minutes || [...REMINDER_CHOICES], late: state?.schedule?.lateAlert === true, choices: ALARM_LEAD_CHOICES };
 }
 
-export function todayAlarmStatus(state, now = new Date()) {
+// Known to have ended; a store that cannot be asked is not "ended".
+const subscriptionEnded = (subscription) => subscription?.active === false && !subscription.unknown;
+
+export function todayAlarmStatus(state, now = new Date(), subscription = null) {
   const today = dateOnlyKey(now), schedule = state?.schedule || {};
   const trip = repeatTrip(state);
-  if (trip?.enabled) {
+  // A lapsed repeat does not ring on the server; the app must not book a
+  // phone alarm for it every day either.
+  if (trip?.enabled && !subscriptionEnded(subscription)) {
     const repeatDay = trip.daysOfWeek.includes(weekday(today)) && !(trip.skipHolidays !== false && holidayKeys(state).has(today));
     return { armed: repeatDay && trip.snoozeDate !== today, date: today,
       departedToday: trip.snoozeDate === today && trip.departedDate === today, repeat: true, repeatDay };
@@ -201,9 +207,35 @@ export function applyTodayAlarm(previous, enabled, now = new Date(), { departed 
     if (state.schedule.snoozeDate === today) state.schedule.snoozeDate = null;
   } else {
     state.schedule.snoozeDate = today;
+    // 출발했어요 is remembered for today also when the alarm was not on.
+    if (departed) state.schedule.oneTimeDate = today;
   }
   state.schedule.departedDate = departedDate;
   return state;
+}
+
+function tooEarlyError(state, now) {
+  const opens = new Date(combineDateAndTime(now, state.user.requiredArrivalTime).getTime() - FREE_ALARM_AHEAD_MS);
+  return fail(400, `알람은 도착 시각 12시간 전부터 설정할 수 있어요. ${state.user.requiredArrivalTime} 도착은 ${kstClock(opens)}부터 켤 수 있어요.`);
+}
+
+// Saving the setup arms today's one-time alarm only when the commute itself
+// changed; other edits leave it as it is (a past day stays off).
+function armAfterSetup(previous, next, subscription, now) {
+  if (repeatSummary(next).enabled || !commuteChanged(previous, next)) return next;
+  const timeChanged = previous?.user?.requiredArrivalTime !== next.user?.requiredArrivalTime;
+  if (timeChanged && setupSummary(previous).complete && freeAlarmTooEarly(next, now) && subscriptionEnded(subscription)) throw tooEarlyError(next, now);
+  return armFreeHomeAlarm(next, now);
+}
+
+// The bell. A lapsed repeat is switched off first, so it becomes a one-time alarm.
+function applyTodayRequest(previous, input, subscription, now) {
+  const enabled = input?.enabled === true;
+  const state = repeatSummary(previous).enabled && subscriptionEnded(subscription) ? applyRepeat(previous, { enabled: false }) : previous;
+  const next = applyTodayAlarm(state, enabled, now, { departed: input?.departed === true });
+  if (!enabled || repeatSummary(next).enabled) return next;
+  if (freeAlarmTooEarly(next, now)) throw tooEarlyError(next, now);
+  return armFreeHomeAlarm(next, now);
 }
 
 export function applyTrips(previous, trips) {
@@ -472,8 +504,9 @@ export async function handleMobileApi(request, response, deps) {
           }
           catch (error) { forecastError = error?.routeFailureCode ? "경로·도착정보를 가져오지 못했습니다. 잠시 후 다시 시도해 주세요." : "도착정보 확인이 지연되고 있습니다."; }
         }
-        return { setup, repeat: repeatSummary(current), alerts: alertsSummary(current), today: todayAlarmStatus(current, now), forecast: buildHomeForecast({ state: current, automatic, now }),
-          forecastError, refresh: refreshSummary(automatic), trips: current.tripSchedules || [], subscription: await subscription() };
+        const sub = await subscription();
+        return { setup, repeat: repeatSummary(current), alerts: alertsSummary(current), today: todayAlarmStatus(current, now, sub), forecast: buildHomeForecast({ state: current, automatic, now }),
+          forecastError, refresh: refreshSummary(automatic), trips: current.tripSchedules || [], subscription: sub };
       };
       if (action === "home") return view(state);
       if (action === "refresh") {
@@ -486,8 +519,11 @@ export async function handleMobileApi(request, response, deps) {
       }
       if (action === "trips") return { trips: state.tripSchedules || [], subscription: await subscription() };
       let next;
-      if (action === "setup") next = applySetupRequest(state, input, input?.repeat?.enabled === true || repeatSummary(state).enabled ? await subscription() : null, now);
-      else if (action === "today") next = applyTodayAlarm(state, input?.enabled === true, now, { departed: input?.departed === true });
+      if (action === "setup") {
+        const sub = input?.repeat?.enabled === true || repeatSummary(state).enabled || input?.requiredArrivalTime !== undefined ? await subscription() : null;
+        next = armAfterSetup(state, applySetupRequest(state, input, sub, now), sub, now);
+      }
+      else if (action === "today") next = applyTodayRequest(state, input, repeatSummary(state).enabled ? await subscription() : null, now);
       else {
         next = applyTrips(state, input?.trips);
         deps.assertTripScheduleChange(state, next, (await subscription()).active === true);
